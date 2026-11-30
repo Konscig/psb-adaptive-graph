@@ -136,6 +136,11 @@ def create_app() -> FastAPI:
 
         @application.get("/{asset_path:path}", include_in_schema=False)
         def frontend_asset(asset_path: str):
+            if asset_path == "api/v1" or asset_path.startswith("api/v1/"):
+                return JSONResponse(
+                    status_code=404,
+                    content={"error": {"code": "NOT_FOUND", "message": "API route was not found", "details": []}},
+                )
             candidate = (frontend_dist / asset_path).resolve()
             if not candidate.is_relative_to(frontend_dist.resolve()) or not candidate.is_file():
                 candidate = frontend_dist / "index.html"

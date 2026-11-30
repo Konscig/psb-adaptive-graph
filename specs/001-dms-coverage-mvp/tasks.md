@@ -258,14 +258,14 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 6
 
-- [ ] T075 [P] [US6] Write failing public-boundary tests for verified/uncertain separation, no synthetic-client link, no write/export/AI/card routes, and no live fetch in backend/tests/contract/test_public_organizations_api.py.
+- [X] T075 [P] [US6] Write failing public-boundary tests for verified/uncertain separation, no synthetic-client link, no write/export/AI/card routes, and no live fetch in backend/tests/contract/test_public_organizations_api.py.
 
 ### Implementation for User Story 6
 
-- [ ] T076 [P] [US6] Curate at least two legal entities from official sources into data/public/v1/organizations.json and data/public/v1/sources.json; verify official identifiers and source terms first, retain source names/URLs, exact excerpts, fact and observed dates, link status, source/excerpt hashes, and checked usage terms, include verified and uncertain cases, and exclude personal data, unclear-license sources, and SPARK without a contract.
-- [ ] T077 [US6] Implement public-seed validation and a separate loader in backend/app/services/public_seed_loader.py and backend/app/cli.py; verify the manifest/hash and reject cross-mode associations.
-- [ ] T078 [US6] Add read-only public organization list/detail endpoints in backend/app/api/v1/public_organizations.py; return verified facts, uncertain material, provenance, and gaps only.
-- [ ] T079 [US6] Build the separate public facts screen in frontend/src/features/public-organizations/PublicOrganizationsPage.tsx; keep bank/client, DMS/NS, and AI statuses unknown and provide no card, feedback, export, or live-fetch action; record public-mode selection/opening through the shared safe event service.
+- [X] T076 [P] [US6] Curate at least two legal entities from official sources into data/public/v1/organizations.json and data/public/v1/sources.json; verify official identifiers and source terms first, retain source names/URLs, exact excerpts, fact and observed dates, link status, source/excerpt hashes, and checked usage terms, include verified and uncertain cases, and exclude personal data, unclear-license sources, and SPARK without a contract.
+- [X] T077 [US6] Implement public-seed validation and a separate loader in backend/app/services/public_seed_loader.py and backend/app/cli.py; verify the manifest/hash and reject cross-mode associations.
+- [X] T078 [US6] Add read-only public organization list/detail endpoints in backend/app/api/v1/public_organizations.py; return verified facts, uncertain material, provenance, and gaps only.
+- [X] T079 [US6] Build the separate public facts screen in frontend/src/features/public-organizations/PublicOrganizationsPage.tsx; keep bank/client, DMS/NS, and AI statuses unknown and provide no card, feedback, export, or live-fetch action; record public-mode selection/opening through the shared safe event service.
 
 **Checkpoint**: Public facts are provenance-backed, separate from synthetic clients, and read-only.
 

@@ -13,7 +13,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[4]
 @router.get("/meta", tags=["meta"])
 def meta() -> dict[str, object]:
     synthetic_manifest = _PROJECT_ROOT / "data" / "manifests" / "v1" / "synthetic.json"
-    public_manifest = _PROJECT_ROOT / "data" / "manifests" / "v1" / "public.json"
+    public_manifest = _PROJECT_ROOT / "data" / "public" / "v1" / "manifest.json"
     return {
         "api_version": "v1",
         "application_version": __version__,

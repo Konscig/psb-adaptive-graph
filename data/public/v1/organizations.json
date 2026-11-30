@@ -1,0 +1,75 @@
+{
+  "data_mode": "public",
+  "package_name": "fns-open-public-organizations",
+  "package_version": "1.0.0",
+  "organizations": [
+    {
+      "inn": "3528139768",
+      "legal_name": "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ \"АЛЬТЕРНАТИВА\"",
+      "ogrn": null,
+      "registry_status": null,
+      "region": null,
+      "facts": [
+        {
+          "fact_kind": "average_employee_count",
+          "fact_value": { "value": 1, "unit": "person" },
+          "exact_excerpt": "<Документ ИдДок=\"ce4690bb-2c07-40b0-a0a6-df246de33f9e\" ДатаДок=\"25.11.2026\" ДатаСост=\"31.12.2025\"><СведНП НаимОрг=\"ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ &quot;АЛЬТЕРНАТИВА&quot;\" ИННЮЛ=\"3528139768\"/><СведССЧР КолРаб=\"1\"/></Документ>",
+          "source_id": "fns-sshr-2019",
+          "observation_id": "5be385b7-c665-4aca-b25d-006321e3dc12",
+          "locator": "ZIP entry VO_OTKRDAN_3_9965_9965_20261125_09ef76fb-d8bc-422a-b1d8-692af2b75835.xml; ИдДок=ce4690bb-2c07-40b0-a0a6-df246de33f9e",
+          "as_of_date": "2025-12-31",
+          "reporting_period": "2025",
+          "observed_at": "2026-11-30",
+          "link_status": "verified",
+          "link_basis": "ИНН в записи ФНС точно совпадает с ИНН юридического лица.",
+          "source_sha256": "39eb0c4c3139cabc1cbbb354e933eed226267b655ef9612c58f86242adec6f1a",
+          "excerpt_sha256": "25cb428b825390744a65fa3d469e8c2224e33612e37ce8cc8b64704b25696cd1",
+          "usage_note": "Открытые данные ФНС: повторное использование с указанием источника и без искажения сведений."
+        },
+        {
+          "fact_kind": "possible_name_match",
+          "fact_value": {
+            "candidate_name": "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ \"АЛЬТЕРНАТИВА\""
+          },
+          "exact_excerpt": "<СведНП НаимОрг=\"ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ &quot;АЛЬТЕРНАТИВА&quot;\" ИННЮЛ=\"1109008063\"/>",
+          "source_id": "fns-sshr-2019",
+          "observation_id": "bf6a7cf9-5ee8-4c80-90df-51fa0de45ca0",
+          "locator": "ZIP entry VO_OTKRDAN_3_9965_9965_20261125_742a75f5-dfa0-44ce-a3d5-8de9b286bd5f.xml; ИдДок=dfc06287-ba8d-4d56-b966-ddf87f9165d7; фрагмент НаимОрг и ИННЮЛ",
+          "as_of_date": "2025-12-31",
+          "reporting_period": "2025",
+          "observed_at": "2026-11-30",
+          "link_status": "uncertain",
+          "link_basis": "В ФНС есть отдельная запись с тем же названием и другим ИНН. Совпадения названия недостаточно, чтобы отнести эту запись к выбранному юридическому лицу.",
+          "source_sha256": "39eb0c4c3139cabc1cbbb354e933eed226267b655ef9612c58f86242adec6f1a",
+          "excerpt_sha256": "01a048277a84f6d8f5fecb5778bdfdba24dc1feab17bc86e0bdda404ca3c325e",
+          "usage_note": "Не является подтверждённым фактом об организации с ИНН 3528139768."
+        }
+      ]
+    },
+    {
+      "inn": "1109008063",
+      "legal_name": "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ \"АЛЬТЕРНАТИВА\"",
+      "ogrn": null,
+      "registry_status": null,
+      "region": null,
+      "facts": [
+        {
+          "fact_kind": "average_employee_count",
+          "fact_value": { "value": 3, "unit": "person" },
+          "exact_excerpt": "<Документ ИдДок=\"dfc06287-ba8d-4d56-b966-ddf87f9165d7\" ДатаДок=\"25.11.2026\" ДатаСост=\"31.12.2025\"><СведНП НаимОрг=\"ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ &quot;АЛЬТЕРНАТИВА&quot;\" ИННЮЛ=\"1109008063\"/><СведССЧР КолРаб=\"3\"/></Документ>",
+          "source_id": "fns-sshr-2019",
+          "observation_id": "6ff91a23-76b2-4a50-b51d-6c71d462a903",
+          "locator": "ZIP entry VO_OTKRDAN_3_9965_9965_20261125_742a75f5-dfa0-44ce-a3d5-8de9b286bd5f.xml; ИдДок=dfc06287-ba8d-4d56-b966-ddf87f9165d7",
+          "as_of_date": "2025-12-31",
+          "reporting_period": "2025",
+          "observed_at": "2026-11-30",
+          "link_status": "verified",
+          "link_basis": "ИНН в записи ФНС точно совпадает с ИНН юридического лица.",
+          "source_sha256": "39eb0c4c3139cabc1cbbb354e933eed226267b655ef9612c58f86242adec6f1a",
+          "excerpt_sha256": "d4ebc2fa826b3f302bdc9559f4553ed2ba02fb1bc646d4d5adf3ceebf9e1bbd0",
+          "usage_note": "Открытые данные ФНС: повторное использование с указанием источника и без искажения сведений."
+        }
+      ]
+    }
+  ]
+}
