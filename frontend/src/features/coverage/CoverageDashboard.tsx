@@ -9,6 +9,7 @@ import {
 import { listSnapshots, type Snapshot } from "../../api/imports";
 import type { DemoRole } from "./DemoRoleSwitcher";
 import { CoverageGraph } from "./graph/CoverageGraph";
+import { EvidenceCardPanel } from "../evidence-cards/EvidenceCardPanel";
 
 const EMPTY_FACETS: SnapshotFacets = {
   region: [],
@@ -66,6 +67,15 @@ export function CoverageDashboard({ role = "analysis" }: { role?: DemoRole }) {
   ), [aggregates]);
   const share = totals.known ? totals.present / totals.known : null;
   const regionOptions = facets.regional_centers.length ? facets.regional_centers : facets.region;
+  const cardFilters = useMemo<Record<string, unknown>>(() => ({
+    match_unknown_attributes: matchUnknown,
+    ...(region ? { regional_centers: [region] } : {}),
+    ...(segment ? { segments: [segment] } : {}),
+    ...(activityType ? { activity_types: [activityType] } : {}),
+    ...(isActive ? { is_active: isActive === "true" } : {}),
+    ...(dmsState ? { dms_states: [dmsState] } : {}),
+    ...(contextProduct ? { context_products: [{ product_id: contextProduct, state: "present" }] } : {}),
+  }), [matchUnknown, region, segment, activityType, isActive, dmsState, contextProduct]);
 
   useEffect(() => {
     let active = true;
@@ -256,6 +266,7 @@ export function CoverageDashboard({ role = "analysis" }: { role?: DemoRole }) {
           {!graph && loadingGraph && <p role="status" className="empty-state">Загружаю покрытие…</p>}
         </>
       )}
+      {selectedSnapshotId && <EvidenceCardPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} />}
     </section>
   );
 }

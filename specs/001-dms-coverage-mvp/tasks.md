@@ -124,16 +124,16 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 3
 
-- [ ] T037 [P] [US3] Write failing card-service tests for verified evidence only, caution/consider/insufficient_data statuses, conflicts, unknowns, and deterministic reruns in backend/tests/unit/test_card_service.py.
-- [ ] T038 [P] [US3] Write failing API contract tests for card runs, card details, and feedback reason validation in backend/tests/contract/test_cards_api.py.
+- [X] T037 [P] [US3] Write failing card-service tests for verified evidence only, caution/consider/insufficient_data statuses, conflicts, unknowns, and deterministic reruns in backend/tests/unit/test_card_service.py.
+- [X] T038 [P] [US3] Write failing API contract tests for card runs, card details, and feedback reason validation in backend/tests/contract/test_cards_api.py.
 
 ### Implementation for User Story 3
 
-- [ ] T039 [US3] Implement deterministic card generation in backend/app/services/card_service.py; generate cards only for clients without confirmed DMS; only verified evidence with exact excerpts may support a card; distinguish product description from client fact, and card_status is consider/caution/insufficient_data without purchase likelihood or applicability claims.
-- [ ] T040 [US3] Add card-run/list/detail endpoints in backend/app/api/v1/cards.py and backend/app/schemas/cards.py; expose product_state separately from card_status and include sources, dates, contradictions, gaps, and questions.
-- [ ] T041 [US3] Build the evidence card view in frontend/src/features/evidence-cards/EvidenceCardPanel.tsx with product_state separate from card_status, exact excerpts, source links, fact/observed dates, unknowns, conflicts, and synthetic-data labeling.
-- [ ] T042 [US3] Implement feedback persistence in backend/app/services/card_feedback_service.py and backend/app/api/v1/card_feedback.py; accepted/postponed/irrelevant requires a reason and never changes evidence, card status, or model.
-- [ ] T043 [US3] Build the feedback form in frontend/src/features/evidence-cards/CardFeedbackForm.tsx and show that the response records the manager’s view, not an instruction to offer a product.
+- [X] T039 [US3] Implement deterministic card generation in backend/app/services/card_service.py; generate cards only for clients without confirmed DMS; only verified evidence with exact excerpts may support a card; distinguish product description from client fact, and card_status is consider/caution/insufficient_data without purchase likelihood or applicability claims.
+- [X] T040 [US3] Add card-run/list/detail endpoints in backend/app/api/v1/cards.py and backend/app/schemas/cards.py; expose product_state separately from card_status and include sources, dates, contradictions, gaps, and questions.
+- [X] T041 [US3] Build the evidence card view in frontend/src/features/evidence-cards/EvidenceCardPanel.tsx with product_state separate from card_status, exact excerpts, source links, fact/observed dates, unknowns, conflicts, and synthetic-data labeling.
+- [X] T042 [US3] Implement feedback persistence in backend/app/services/card_feedback_service.py and backend/app/api/v1/card_feedback.py; accepted/postponed/irrelevant requires a reason and never changes evidence, card status, or model.
+- [X] T043 [US3] Build the feedback form in frontend/src/features/evidence-cards/CardFeedbackForm.tsx and show that the response records the manager’s view, not an instruction to offer a product.
 
 **Checkpoint**: Card content is traceable to verified evidence, and manager feedback remains separate from facts and model behavior.
 
