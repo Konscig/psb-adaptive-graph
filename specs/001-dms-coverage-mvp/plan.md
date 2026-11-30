@@ -56,7 +56,8 @@ MVP не строит рекомендательную систему: не пр
     ├── quickstart.md
     ├── contracts/
     │   └── api.md
-    └── tasks.md              # следующий этап speckit-tasks
+    ├── tasks.md              # следующий этап speckit-tasks
+    └── acceptance-report.md  # фактические результаты проверок реализации
 
 ### Исходный код (планируемая структура)
 
@@ -85,7 +86,8 @@ MVP не строит рекомендательную систему: не пр
     │   │   ├── comparisons/
     │   │   ├── bundles/
     │   │   ├── public-organizations/
-    │   │   └── journal/
+    │   │   ├── journal/
+    │   │   └── exports/
     │   ├── api/
     │   └── shared/
     └── tests/
@@ -96,6 +98,7 @@ MVP не строит рекомендательную систему: не пр
     └── manifests/
 
     ai_experiments/
+    ├── protocol.md
     ├── datasets/
     ├── scripts/
     └── reports/
