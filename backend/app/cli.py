@@ -13,6 +13,7 @@ from app.services.public_seed_loader import (
     read_public_seed_package,
     validate_public_seed_package,
 )
+from app.services.performance_profile import profile_synthetic_sizes
 from app.services.synthetic_seed import load_seed_package, validate_seed_package, write_seed_package
 from sqlalchemy import delete, func, select, text
 
@@ -32,6 +33,10 @@ def build_parser() -> argparse.ArgumentParser:
     validate_public.add_argument("--path", type=Path, default=Path("data"))
     load_public = subparsers.add_parser("load-public-package", help="Load only the separate public facts package")
     load_public.add_argument("--path", type=Path, default=Path("data"))
+    profile = subparsers.add_parser("profile-performance", help="Profile deterministic in-memory synthetic graph sizes")
+    profile.add_argument("--sizes", default="1000,10000,100000")
+    profile.add_argument("--seed", type=int, default=20261130)
+    profile.add_argument("--output", type=Path)
     evaluate_ai = subparsers.add_parser("evaluate-ai", help="Run the preregistered offline synthetic-note AI experiment")
     evaluate_ai.add_argument("--model", default="qwen3:4b")
     evaluate_ai.add_argument("--ollama-url", default="http://127.0.0.1:11434")
@@ -61,6 +66,22 @@ def main() -> int:
         package_path, manifest_path = write_seed_package(seed=args.seed)
         print(f"Synthetic package: {package_path}")
         print(f"Synthetic manifest: {manifest_path}")
+        return 0
+    if args.command == "profile-performance":
+        try:
+            sizes = [int(value.strip()) for value in args.sizes.split(",") if value.strip()]
+            report = profile_synthetic_sizes(sizes, seed=args.seed)
+        except ValueError as exc:
+            print(f"Performance profile failed: {exc}", file=sys.stderr)
+            return 2
+        output = json.dumps(report, ensure_ascii=False, indent=2)
+        if args.output:
+            output_path = args.output
+            if not output_path.is_absolute():
+                output_path = Path(__file__).resolve().parents[2] / output_path
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text(output + "\n", encoding="utf-8")
+        print(output)
         return 0
     if args.command == "evaluate-ai":
         repo_root = Path(__file__).resolve().parents[2]

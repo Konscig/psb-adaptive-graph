@@ -42,16 +42,17 @@ test("journal shows role, filter, import, analysis, feedback, and export events"
   await page.goto("/");
   await page.getByRole("button", { name: "Журнал событий" }).click();
 
+  const journalRows = page.locator(".journal-row");
   for (const label of ["Смена демонстрационной роли", "Изменение фильтров", "Предпросмотр загрузки", "Формирование карточек", "Отметка менеджера", "Экспорт графа"]) {
-    await expect(page.getByText(label)).toBeVisible();
+    await expect(journalRows.filter({ hasText: label })).toHaveCount(1);
   }
 
   await page.getByLabel("Тип события").selectOption("ui.filters_changed");
-  await expect(page.getByText("Изменение фильтров")).toBeVisible();
-  await expect(page.getByText("Предпросмотр загрузки")).toHaveCount(0);
+  await expect(journalRows.filter({ hasText: "Изменение фильтров" })).toHaveCount(1);
+  await expect(journalRows.filter({ hasText: "Предпросмотр загрузки" })).toHaveCount(0);
 
   await page.getByLabel("Тип события").selectOption("");
   await page.getByLabel("Демонстрационная роль").selectOption("administrator");
-  await expect(page.getByText("Смена демонстрационной роли")).toBeVisible();
-  await expect(page.getByText("Экспорт графа")).toHaveCount(0);
+  await expect(journalRows.filter({ hasText: "Смена демонстрационной роли" })).toHaveCount(1);
+  await expect(journalRows.filter({ hasText: "Экспорт графа" })).toHaveCount(0);
 });

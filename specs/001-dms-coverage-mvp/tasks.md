@@ -275,11 +275,11 @@ description: "Task list for feature implementation"
 
 **Purpose**: Validate integrated behavior, local boundaries, demo datasets, performance evidence, and operating instructions.
 
-- [ ] T080 Add a reproducible load/profile command for 1,000, 10,000, and 100,000 synthetic clients in backend/app/cli.py and backend/app/services/performance_profile.py; capture environment, node/edge counts, and key-action timings in specs/001-dms-coverage-mvp/acceptance-report.md without inventing thresholds.
-- [ ] T081 Review and record the local-only security boundary, upload parser limits, same-origin write checks, public/synthetic isolation, and no-content logging in specs/001-dms-coverage-mvp/acceptance-report.md.
+- [X] T080 Add a reproducible load/profile command for 1,000, 10,000, and 100,000 synthetic clients in backend/app/cli.py and backend/app/services/performance_profile.py; capture environment, node/edge counts, and key-action timings in specs/001-dms-coverage-mvp/acceptance-report.md without inventing thresholds.
+- [X] T081 Review and record the local-only security boundary, upload parser limits, same-origin write checks, public/synthetic isolation, and no-content logging in specs/001-dms-coverage-mvp/acceptance-report.md.
 - [ ] T082 Validate both seed manifests and run the developer test suites and quickstart acceptance flows; record actual outcomes, including correct graph-label identification in 10–15 seconds and LCP p75 against the specified 2.5-second target, in specs/001-dms-coverage-mvp/acceptance-report.md.
-- [ ] T083 Confirm event, report, snapshot, and seed persistence across restart and that manual cleanup works; record evidence in specs/001-dms-coverage-mvp/acceptance-report.md.
-- [ ] T084 Update the local demo, package validation, load, and test instructions in README.md and specs/001-dms-coverage-mvp/quickstart.md.
+- [X] T083 Confirm event, report, snapshot, and seed persistence across restart and that manual cleanup works; record evidence in specs/001-dms-coverage-mvp/acceptance-report.md.
+- [X] T084 Update the local demo, package validation, load, and test instructions in README.md and specs/001-dms-coverage-mvp/quickstart.md.
 
 ---
 
