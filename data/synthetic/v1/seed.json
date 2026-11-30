@@ -1,0 +1,508 @@
+{
+  "data_mode": "synthetic",
+  "package_name": "psb-dms-synthetic-demo",
+  "package_version": "1.0.0",
+  "generator_version": "1",
+  "seed": 20261130,
+  "snapshots": [
+    {
+      "snapshot_date": "2026-06-30",
+      "version": 1,
+      "clients": [
+        {
+          "source_client_id": "DEMO-001",
+          "inn": "DEMO-1300000010",
+          "client_name": "Синтетическая компания 01",
+          "region": "Сибирский",
+          "segment": "малый",
+          "city": "Город-Б",
+          "activity_type": "логистика",
+          "employee_count": 125,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "present",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-002",
+          "inn": "DEMO-1300000028",
+          "client_name": "Синтетическая компания 02",
+          "region": "Северо-Западный",
+          "segment": "малый",
+          "city": "Город-В",
+          "activity_type": "производство",
+          "employee_count": 134,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "unknown",
+          "ns_state": "present",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-003",
+          "inn": "DEMO-1300000035",
+          "client_name": "Синтетическая компания 03",
+          "region": "Центральный",
+          "segment": "крупный",
+          "city": "Город-А",
+          "activity_type": "производство",
+          "employee_count": 171,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "present",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-004",
+          "inn": "DEMO-1300000042",
+          "client_name": "Синтетическая компания 04",
+          "region": "Сибирский",
+          "segment": "средний",
+          "city": "Город-Б",
+          "activity_type": "логистика",
+          "employee_count": 208,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "present",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-005",
+          "inn": "DEMO-1300000050",
+          "client_name": "Синтетическая компания 05",
+          "region": "Уральский",
+          "segment": "средний",
+          "city": "Город-В",
+          "activity_type": "ИТ-услуги",
+          "employee_count": 245,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-006",
+          "inn": "DEMO-1300000067",
+          "client_name": "Синтетическая компания 06",
+          "region": "Северо-Западный",
+          "segment": "крупный",
+          "city": "Город-А",
+          "activity_type": "логистика",
+          "employee_count": 282,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-007",
+          "inn": "DEMO-1300000074",
+          "client_name": "Синтетическая компания 07",
+          "region": "Уральский",
+          "segment": "средний",
+          "city": "Город-Б",
+          "activity_type": "торговля",
+          "employee_count": 319,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-008",
+          "inn": "DEMO-1300000081",
+          "client_name": "Синтетическая компания 08",
+          "region": "Северо-Западный",
+          "segment": "крупный",
+          "city": "Город-В",
+          "activity_type": "торговля",
+          "employee_count": 356,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-009",
+          "inn": "DEMO-1300000099",
+          "client_name": "Синтетическая компания 09",
+          "region": "Центральный",
+          "segment": "малый",
+          "city": "Город-А",
+          "activity_type": "ИТ-услуги",
+          "employee_count": 393,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "absent",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-010",
+          "inn": "DEMO-1300000109",
+          "client_name": "Синтетическая компания 10",
+          "region": "Сибирский",
+          "segment": "средний",
+          "city": "Город-Б",
+          "activity_type": "торговля",
+          "employee_count": 430,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "absent",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-011",
+          "inn": "DEMO-1300000116",
+          "client_name": "Синтетическая компания 11",
+          "region": "Уральский",
+          "segment": "крупный",
+          "city": "Город-В",
+          "activity_type": "логистика",
+          "employee_count": 467,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "unknown",
+          "snapshot_date": "2026-06-30"
+        },
+        {
+          "source_client_id": "DEMO-012",
+          "inn": "DEMO-1300000123",
+          "client_name": "Синтетическая компания 12",
+          "region": "Сибирский",
+          "segment": "средний",
+          "city": "Город-А",
+          "activity_type": "логистика",
+          "employee_count": 504,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "disconnected",
+          "ns_state": "disconnected",
+          "snapshot_date": "2026-06-30",
+          "dms_connected_at": "2024-01-10",
+          "dms_disconnected_at": "2026-06-15",
+          "ns_connected_at": "2024-01-10",
+          "ns_disconnected_at": "2026-06-15"
+        }
+      ],
+      "content_sha256": "cdd93d6de46d1c62b0a59ac49f044a8d665c8faa1dc9937d11c036c0507be382"
+    },
+    {
+      "snapshot_date": "2026-11-30",
+      "version": 1,
+      "clients": [
+        {
+          "source_client_id": "DEMO-001",
+          "inn": "DEMO-1300000010",
+          "client_name": "Синтетическая компания 01",
+          "region": "Сибирский",
+          "segment": "малый",
+          "city": "Город-Б",
+          "activity_type": "логистика",
+          "employee_count": 125,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-002",
+          "inn": "DEMO-1300000028",
+          "client_name": "Синтетическая компания 02",
+          "region": "Северо-Западный",
+          "segment": "малый",
+          "city": "Город-В",
+          "activity_type": "производство",
+          "employee_count": 134,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "unknown",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-003",
+          "inn": "DEMO-1300000035",
+          "client_name": "Синтетическая компания 03",
+          "region": "Центральный",
+          "segment": "крупный",
+          "city": "Город-А",
+          "activity_type": "производство",
+          "employee_count": 171,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-004",
+          "inn": "DEMO-1300000042",
+          "client_name": "Синтетическая компания 04",
+          "region": "Сибирский",
+          "segment": "средний",
+          "city": "Город-Б",
+          "activity_type": "логистика",
+          "employee_count": 208,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-005",
+          "inn": "DEMO-1300000050",
+          "client_name": "Синтетическая компания 05",
+          "region": "Уральский",
+          "segment": "средний",
+          "city": "Город-В",
+          "activity_type": "ИТ-услуги",
+          "employee_count": 245,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-006",
+          "inn": "DEMO-1300000067",
+          "client_name": "Синтетическая компания 06",
+          "region": "Северо-Западный",
+          "segment": "крупный",
+          "city": "Город-А",
+          "activity_type": "логистика",
+          "employee_count": 282,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-007",
+          "inn": "DEMO-1300000074",
+          "client_name": "Синтетическая компания 07",
+          "region": "Уральский",
+          "segment": "средний",
+          "city": "Город-Б",
+          "activity_type": "торговля",
+          "employee_count": 319,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-008",
+          "inn": "DEMO-1300000081",
+          "client_name": "Синтетическая компания 08",
+          "region": "Северо-Западный",
+          "segment": "крупный",
+          "city": "Город-В",
+          "activity_type": "торговля",
+          "employee_count": 356,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-009",
+          "inn": "DEMO-1300000099",
+          "client_name": "Синтетическая компания 09",
+          "region": "Центральный",
+          "segment": "малый",
+          "city": "Город-А",
+          "activity_type": "ИТ-услуги",
+          "employee_count": 393,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-010",
+          "inn": "DEMO-1300000109",
+          "client_name": "Синтетическая компания 10",
+          "region": "Сибирский",
+          "segment": "средний",
+          "city": "Город-Б",
+          "activity_type": "торговля",
+          "employee_count": 430,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "present",
+          "ns_state": "present",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-011",
+          "inn": "DEMO-1300000116",
+          "client_name": "Синтетическая компания 11",
+          "region": "Уральский",
+          "segment": "крупный",
+          "city": "Город-В",
+          "activity_type": "логистика",
+          "employee_count": 467,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "absent",
+          "ns_state": "unknown",
+          "snapshot_date": "2026-11-30"
+        },
+        {
+          "source_client_id": "DEMO-012",
+          "inn": "DEMO-1300000123",
+          "client_name": "Синтетическая компания 12",
+          "region": "Сибирский",
+          "segment": "средний",
+          "city": "Город-А",
+          "activity_type": "логистика",
+          "employee_count": 504,
+          "bank_product_context": [
+            "synthetic-settlement-account"
+          ],
+          "dms_state": "disconnected",
+          "ns_state": "disconnected",
+          "snapshot_date": "2026-11-30",
+          "dms_connected_at": "2024-01-10",
+          "dms_disconnected_at": "2026-06-15",
+          "ns_connected_at": "2024-01-10",
+          "ns_disconnected_at": "2026-06-15"
+        }
+      ],
+      "content_sha256": "a4b85290b068a58ad0199ab84ae92930f0bd52336542440930ea58c0ea8bda9f"
+    }
+  ],
+  "expected_cases": {
+    "cards": {
+      "A": "consider",
+      "B": "consider",
+      "C": "caution",
+      "G": "insufficient_data"
+    },
+    "bundle": {
+      "D": "visible",
+      "E": "suppressed"
+    },
+    "inputs": {
+      "A": {
+        "source_client_id": "DEMO-001",
+        "dms_state": "absent",
+        "employee_count": 125
+      },
+      "B": {
+        "source_client_id": "DEMO-002",
+        "dms_state": "unknown"
+      },
+      "C": {
+        "source_client_id": "DEMO-003",
+        "conflicting_employee_counts": [
+          171,
+          189
+        ]
+      },
+      "G": {
+        "source_client_id": "DEMO-004",
+        "evidence_link_status": "unlinked"
+      },
+      "D": {
+        "snapshot_date": "2026-11-30",
+        "joint_count": 6,
+        "low_n": 5
+      },
+      "E": {
+        "snapshot_date": "2026-06-30",
+        "joint_count": 4,
+        "low_n": 5
+      }
+    },
+    "export_results": {
+      "A": {
+        "card_status": "consider",
+        "dms_state": "absent",
+        "facts": [
+          "employee_count"
+        ],
+        "information_gaps": [
+          "official_employee_count",
+          "other_insurer_dms"
+        ]
+      },
+      "B": {
+        "card_status": "consider",
+        "dms_state": "unknown",
+        "facts": [
+          "employee_count"
+        ],
+        "information_gaps": [
+          "check_dms_presence"
+        ]
+      },
+      "C": {
+        "card_status": "caution",
+        "dms_state": "absent",
+        "conflicting_employee_counts": [
+          171,
+          189
+        ]
+      },
+      "G": {
+        "card_status": "insufficient_data",
+        "dms_state": "unknown",
+        "verified_evidence_count": 0
+      },
+      "D": {
+        "data_mode": "synthetic",
+        "joint_count": 6,
+        "low_n": 5,
+        "is_suppressed": false
+      },
+      "E": {
+        "data_mode": "synthetic",
+        "joint_count": 4,
+        "low_n": 5,
+        "is_suppressed": true,
+        "reason": "LOW_SAMPLE_SIZE"
+      }
+    }
+  }
+}

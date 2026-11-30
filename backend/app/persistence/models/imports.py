@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Uuid, func
+from sqlalchemy import DateTime, ForeignKey, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistence.models.base import Base, JSONDocument
@@ -11,7 +11,6 @@ from app.persistence.models.base import Base, JSONDocument
 
 class ImportPreview(Base):
     __tablename__ = "import_previews"
-    __table_args__ = (CheckConstraint("expires_at <= created_at + interval '30 minutes'", name="preview_ttl_max"),)
 
     preview_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

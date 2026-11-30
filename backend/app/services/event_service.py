@@ -19,6 +19,8 @@ _ALLOWED_PARAMETER_KEYS = frozenset(
         "data_mode",
         "resource_id",
         "group_by",
+        "idempotency_key_hash",
+        "request_hash",
     }
 )
 _FORMATS = frozenset({"csv", "svg", "png", "pdf", "pptx", "json"})
@@ -30,7 +32,7 @@ def _safe_parameters(parameters: dict[str, object] | None) -> dict[str, object]:
     for key, value in (parameters or {}).items():
         if key not in _ALLOWED_PARAMETER_KEYS:
             continue
-        if key == "filters_hash":
+        if key in {"filters_hash", "idempotency_key_hash", "request_hash"}:
             if isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value.lower()):
                 safe[key] = value.lower()
         elif key == "low_n":
@@ -100,7 +102,7 @@ def record_event(
     if phase not in {"started", "succeeded", "failed"}:
         raise ValueError("phase must be started, succeeded, or failed")
     if not event_type or len(event_type) > 120 or not re.fullmatch(r"[a-z0-9_.-]+", event_type):
-        raise ValueError("event_type must be between 1 and 120 characters")
+        raise ValueError("event_type must be a safe code of 1 to 120 characters")
     if duration_ms is not None and duration_ms < 0:
         raise ValueError("duration_ms cannot be negative")
     for code_name, code_value in (("outcome_code", outcome_code), ("message_code", message_code)):
@@ -109,6 +111,7 @@ def record_event(
     if demo_role is not None and (len(demo_role) > 40 or not re.fullmatch(r"[a-z_]+", demo_role)):
         raise ValueError("demo_role must be a safe role code")
     event = SystemEvent(
+        event_id=uuid4(),
         operation_id=operation_id or uuid4(),
         event_type=event_type,
         phase=phase,

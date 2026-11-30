@@ -1,5 +1,8 @@
 """FastAPI application entry point and local-demo security boundary."""
 
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,16 +16,47 @@ from app.api.v1.router import router as api_v1_router
 from app.api.strict_route import StrictAPIRoute
 from app.schemas.errors import validation_error_details
 from app.settings import settings
+from app.persistence.database import SessionLocal
+from app.services.import_preview_service import purge_expired_previews
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_logger = logging.getLogger(__name__)
+
+
+def _purge_expired_previews_once() -> None:
+    try:
+        with SessionLocal() as session:
+            removed = purge_expired_previews(session)
+            if removed:
+                session.commit()
+    except Exception:
+        _logger.exception("Expired import preview cleanup failed")
 
 
 def create_app() -> FastAPI:
     """Create the ASGI application."""
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        async def cleanup_loop() -> None:
+            while True:
+                await asyncio.sleep(30)
+                await asyncio.to_thread(_purge_expired_previews_once)
+
+        cleanup_task = asyncio.create_task(cleanup_loop())
+        try:
+            yield
+        finally:
+            cleanup_task.cancel()
+            try:
+                await cleanup_task
+            except asyncio.CancelledError:
+                pass
+
     application = FastAPI(
         title="PSB DMS Coverage MVP",
         version=__version__,
         description="Локальный MVP для анализа покрытия ДМС на синтетических данных.",
+        lifespan=lifespan,
     )
     application.router.route_class = StrictAPIRoute
 
@@ -79,11 +113,17 @@ def create_app() -> FastAPI:
 
     @application.exception_handler(StarletteHTTPException)
     async def http_error_handler(request: Request, exc: StarletteHTTPException):
-        code = "NOT_FOUND" if exc.status_code == 404 else "HTTP_ERROR"
-        message = str(exc.detail) if isinstance(exc.detail, str) else "Request could not be completed"
+        if isinstance(exc.detail, dict) and isinstance(exc.detail.get("code"), str):
+            code = exc.detail["code"]
+            message = str(exc.detail.get("message", "Request could not be completed"))
+            details = exc.detail.get("details", [])
+        else:
+            code = "NOT_FOUND" if exc.status_code == 404 else "HTTP_ERROR"
+            message = str(exc.detail) if isinstance(exc.detail, str) else "Request could not be completed"
+            details = []
         return JSONResponse(
             status_code=exc.status_code,
-            content={"error": {"code": code, "message": message, "details": []}},
+            content={"error": {"code": code, "message": message, "details": details}},
             headers=exc.headers,
         )
 
