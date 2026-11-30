@@ -1,0 +1,54 @@
+{
+  "report_version": "1",
+  "experiment_id": "50c02824-a764-421c-a609-9f4c944417d1",
+  "recorded_at": "2026-11-30T17:46:25.156719+00:00",
+  "hypothesis_id": "synthetic-note-extraction-v1",
+  "decision": "inconclusive",
+  "reason": "The configured local Ollama runtime was unavailable; no model outputs were evaluated.",
+  "run": {
+    "baseline_version": "employee-count-rules-v1",
+    "model_id": "qwen3:4b",
+    "model_hash": null,
+    "runtime_version": "unavailable",
+    "prompt_version": "employee-count-json-v1",
+    "generation_parameters": {
+      "temperature": 0,
+      "seed": 20261130,
+      "num_predict": 512,
+      "format": "json"
+    },
+    "dataset_version": "synthetic-notes-v1",
+    "dataset_hash": "0b75fcaeb53bbfedc31361c13c1d9b0aaa1a3817532d4eb235ee601a8d6c18c5",
+    "seed": 20261130,
+    "local_runtime_probes": {
+      "ollama": "unavailable",
+      "lm_studio": "unavailable",
+      "llama_cpp": "unavailable"
+    }
+  },
+  "metrics": {
+    "baseline": {
+      "case_count": 8,
+      "evaluated_case_count": 8,
+      "expected_facts": 7,
+      "extracted_facts": 6,
+      "correctly_extracted_facts": 6,
+      "completeness": 0.8571428571428571,
+      "attributed_facts": 6,
+      "attribution_accuracy": 1.0,
+      "unsupported_claims": 0
+    }
+  },
+  "acceptance_criterion": {
+    "criterion_presented": true,
+    "completeness": "candidate > baseline",
+    "attribution_accuracy": "candidate >= baseline",
+    "unsupported_claims": 0,
+    "all_cases_required": true
+  },
+  "limitations": [
+    "Synthetic notes only; this result does not establish performance on bank or customer data.",
+    "AI output remains excluded from cards because no candidate evaluation has passed the complete criterion.",
+    "Alternative runtime probes inspected only loopback model-list endpoints and did not send note text."
+  ]
+}

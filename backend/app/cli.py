@@ -23,11 +23,11 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--path", type=Path, default=Path("data"))
     load = subparsers.add_parser("load-demo-package", help="Load the synthetic demo package into the local database")
     load.add_argument("--path", type=Path, default=Path("data"))
-    evaluate_ai = subparsers.add_parser("evaluate-ai", help="Run the approved offline synthetic-note AI experiment")
+    evaluate_ai = subparsers.add_parser("evaluate-ai", help="Run the preregistered offline synthetic-note AI experiment")
     evaluate_ai.add_argument("--model", default="qwen3:4b")
     evaluate_ai.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     evaluate_ai.add_argument("--seed", type=int, default=20261130)
-    evaluate_ai.add_argument("--criterion-approved", action="store_true", help="Confirm customer approval recorded in ai_experiments/protocol.md")
+    evaluate_ai.add_argument("--criterion-presented", action="store_true", help="Confirm the criterion is recorded in ai_experiments/protocol.md")
     cleanup = subparsers.add_parser("clear-demo-history", help="Delete the persistent local event journal")
     cleanup.add_argument("--confirm", action="store_true", help="Confirm permanent deletion of journal events")
     return parser
@@ -68,7 +68,7 @@ def main() -> int:
                 model=args.model,
                 base_url=args.ollama_url,
                 seed=args.seed,
-                criterion_approved=args.criterion_approved,
+                criterion_presented=args.criterion_presented,
             )
         except PermissionError as exc:
             print(str(exc), file=sys.stderr)

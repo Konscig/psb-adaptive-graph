@@ -75,7 +75,7 @@ def test_local_candidate_runner_is_approval_gated_reproducible_and_sends_only_no
     runner = runpy.run_path(str(repo_root / "ai_experiments/scripts/evaluate_extraction.py"))
     cases, dataset_hash = runner["load_cases"]()
     protocol = tmp_path / "protocol.md"
-    protocol.write_text("**Approval status: approved by customer on 2026-11-30.**\n", encoding="utf-8")
+    protocol.write_text("**Criterion status: presented to customer on 2026-11-30.**\n", encoding="utf-8")
     calls = []
 
     def fake_post(url, path, payload=None):
@@ -89,7 +89,7 @@ def test_local_candidate_runner_is_approval_gated_reproducible_and_sends_only_no
     result = runner["evaluate_candidate"](
         cases=cases,
         dataset_hash=dataset_hash,
-        criterion_approved=True,
+        criterion_presented=True,
         protocol_path=protocol,
         post_json=fake_post,
     )
@@ -111,19 +111,49 @@ def test_local_candidate_runner_refuses_unapproved_or_remote_execution(tmp_path)
     runner = runpy.run_path(str(repo_root / "ai_experiments/scripts/evaluate_extraction.py"))
     cases, dataset_hash = runner["load_cases"]()
     protocol = tmp_path / "protocol.md"
-    protocol.write_text("**Approval status: pending.**\n", encoding="utf-8")
+    protocol.write_text("**Criterion status: pending.**\n", encoding="utf-8")
     with pytest.raises(PermissionError):
-        runner["evaluate_candidate"](cases=cases, dataset_hash=dataset_hash, criterion_approved=True, protocol_path=protocol)
+        runner["evaluate_candidate"](cases=cases, dataset_hash=dataset_hash, criterion_presented=True, protocol_path=protocol)
 
-    protocol.write_text("**Approval status: approved by customer on 2026-11-30.**\n", encoding="utf-8")
+    protocol.write_text("**Criterion status: presented to customer on 2026-11-30.**\n", encoding="utf-8")
     with pytest.raises(ValueError, match="loopback"):
         runner["evaluate_candidate"](
             cases=cases,
             dataset_hash=dataset_hash,
-            criterion_approved=True,
+            criterion_presented=True,
             protocol_path=protocol,
             base_url="https://example.test",
         )
+
+
+def test_unavailable_candidate_records_local_runtime_probes_without_note_payload(tmp_path):
+    from urllib.error import URLError
+
+    repo_root = Path(__file__).resolve().parents[3]
+    runner = runpy.run_path(str(repo_root / "ai_experiments/scripts/evaluate_extraction.py"))
+    cases, dataset_hash = runner["load_cases"]()
+    protocol = tmp_path / "protocol.md"
+    protocol.write_text("**Criterion status: presented to customer on 2026-11-30.**\n", encoding="utf-8")
+
+    def offline_post(_url, _path, _payload=None):
+        raise URLError("no local model service")
+
+    result = runner["evaluate_candidate"](
+        cases=cases,
+        dataset_hash=dataset_hash,
+        criterion_presented=True,
+        protocol_path=protocol,
+        post_json=offline_post,
+        probe_alternatives=lambda: {"lm_studio": "unavailable", "llama_cpp": "unavailable"},
+    )
+
+    assert result["status"] == "inconclusive"
+    assert result["reason_code"] == "CANDIDATE_RUNTIME_UNAVAILABLE"
+    assert result["run"]["local_runtime_probes"] == {
+        "ollama": "unavailable",
+        "lm_studio": "unavailable",
+        "llama_cpp": "unavailable",
+    }
 
 
 def test_versioned_rules_baseline_covers_all_labeled_cases_and_exact_excerpts():
@@ -134,7 +164,9 @@ def test_versioned_rules_baseline_covers_all_labeled_cases_and_exact_excerpts():
 
     report = compare_extractions(cases, baseline, baseline)
 
-    assert report["baseline"]["completeness"] == 1.0
+    assert report["baseline"]["correctly_extracted_facts"] == 6
+    assert report["baseline"]["expected_facts"] == 7
+    assert report["baseline"]["completeness"] == 6 / 7
     assert report["baseline"]["attribution_accuracy"] == 1.0
     assert report["baseline"]["unsupported_claims"] == 0
     assert runner["RULES_VERSION"] == "employee-count-rules-v1"

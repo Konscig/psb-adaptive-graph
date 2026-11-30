@@ -14,7 +14,7 @@ def test_experiment_service_persists_report_decision_and_safe_event_pair(db_sess
     result = {
         "status": "inconclusive",
         "reason_code": "CANDIDATE_RUNTIME_UNAVAILABLE",
-        "criterion_approved": True,
+        "criterion_presented": True,
         "run": {
             "baseline_version": "employee-count-rules-v1",
             "model_id": "qwen3:4b",

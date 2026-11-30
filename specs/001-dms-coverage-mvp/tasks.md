@@ -200,7 +200,7 @@ description: "Task list for feature implementation"
 - [X] T059 [US8] Prepare independent synthetic evaluation cases with expected excerpts in ai_experiments/datasets/v1/cases.jsonl; exclude public facts, bank data, and manager feedback.
 - [X] T060 [US8] Implement the non-AI rules/template extractor in ai_experiments/scripts/baseline_extractor.py and version its rules.
 - [X] T061 [US8] Implement the offline candidate-model runner in ai_experiments/scripts/evaluate_extraction.py; record runtime/model/prompt versions, parameters, dataset version/hash, seed, and results without adding an always-on AI dependency.
-- [ ] T062 [US8] Store the AIExperiment decision and outcome report in backend/app/services/ai_experiment_service.py and ai_experiments/reports/v1/; record positive, negative, or inconclusive result and limitations; record started and terminal events through event_service from the offline CLI/service using safe metadata, with no HTTP experiment endpoint.
+- [X] T062 [US8] Store the AIExperiment decision and outcome report in backend/app/services/ai_experiment_service.py and ai_experiments/reports/v1/; record positive, negative, or inconclusive result and limitations; record started and terminal events through event_service from the offline CLI/service using safe metadata, with no HTTP experiment endpoint.
 - [X] T063 [US8] Add the conditional AI evidence gate in backend/app/services/ai_result_gate.py and frontend/src/features/evidence-cards/AIResult.tsx; include only successful synthetic-note results with model version and exact excerpt, clearly separated from verified facts.
 
 **Checkpoint**: The experiment is reported regardless of outcome; an unsuccessful or unapproved result leaves the MVP fully usable without AI.

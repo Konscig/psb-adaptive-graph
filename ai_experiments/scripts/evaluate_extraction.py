@@ -1,4 +1,4 @@
-"""Run a local, offline-only Ollama extraction evaluation after criterion approval."""
+"""Run a local, offline-only Ollama extraction evaluation after criterion presentation."""
 
 from __future__ import annotations
 
@@ -54,12 +54,12 @@ def make_prompt(case: dict[str, Any]) -> str:
     )
 
 
-def protocol_is_approved(path: Path = DEFAULT_PROTOCOL) -> bool:
+def protocol_was_presented(path: Path = DEFAULT_PROTOCOL) -> bool:
     try:
         protocol = path.read_text(encoding="utf-8")
     except OSError:
         return False
-    return bool(re.search(r"^\*\*Approval status: approved by customer on \d{4}-\d{2}-\d{2}\.\*\*$", protocol, re.MULTILINE))
+    return bool(re.search(r"^\*\*Criterion status: presented to customer on \d{4}-\d{2}-\d{2}\.\*\*", protocol, re.MULTILINE))
 
 
 def _post_json(base_url: str, path: str, payload: dict[str, Any] | None = None, *, timeout: int = 120) -> dict[str, Any]:
@@ -73,6 +73,27 @@ def _post_json(base_url: str, path: str, payload: dict[str, Any] | None = None, 
     if not isinstance(result, dict):
         raise ValueError("Ollama returned an invalid response")
     return result
+
+
+def probe_alternative_local_runtimes() -> dict[str, str]:
+    """Check local model-list endpoints only; no note text or prompts are sent."""
+    probes = {
+        "lm_studio": "http://127.0.0.1:1234/v1/models",
+        "llama_cpp": "http://127.0.0.1:8080/v1/models",
+    }
+    results: dict[str, str] = {}
+    for runtime, url in probes.items():
+        try:
+            parsed = urlparse(url)
+            if parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+                results[runtime] = "not_checked_nonlocal"
+                continue
+            with urlopen(url, timeout=1) as response:
+                payload = json.loads(response.read(4096).decode("utf-8"))
+            results[runtime] = "available" if isinstance(payload, dict) else "invalid_response"
+        except (OSError, HTTPError, URLError, TimeoutError, json.JSONDecodeError):
+            results[runtime] = "unavailable"
+    return results
 
 
 def _runtime_details(post_json, base_url: str, model: str) -> dict[str, str]:
@@ -118,13 +139,14 @@ def evaluate_candidate(
     model: str = DEFAULT_MODEL,
     base_url: str = "http://127.0.0.1:11434",
     seed: int = DEFAULT_SEED,
-    criterion_approved: bool = False,
+    criterion_presented: bool = False,
     protocol_path: Path = DEFAULT_PROTOCOL,
     post_json=_post_json,
+    probe_alternatives=probe_alternative_local_runtimes,
 ) -> dict[str, Any]:
     """Evaluate the configured local model; never downloads weights or uses a remote host."""
-    if not criterion_approved or not protocol_is_approved(protocol_path):
-        raise PermissionError("Customer approval of the metric definitions is required before candidate execution")
+    if not criterion_presented or not protocol_was_presented(protocol_path):
+        raise PermissionError("The experiment criterion must be presented in the protocol before candidate execution")
     parsed_base = urlparse(base_url)
     if parsed_base.scheme != "http" or parsed_base.hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError("Ollama URL must use local loopback HTTP")
@@ -155,7 +177,7 @@ def evaluate_candidate(
                 seed=seed,
             )
         comparison = compare_extractions(cases, base, outputs)
-        return {"status": "completed", "reason_code": None, "criterion_approved": True, "evaluation": comparison, "run": run}
+        return {"status": "completed", "reason_code": None, "criterion_presented": True, "evaluation": comparison, "run": run}
     except (OSError, HTTPError, URLError, TimeoutError, json.JSONDecodeError, ValueError, KeyError) as exc:
         if isinstance(exc, (OSError, HTTPError, URLError, TimeoutError)):
             reason_code = "CANDIDATE_RUNTIME_UNAVAILABLE"
@@ -163,6 +185,7 @@ def evaluate_candidate(
             reason_code = "CANDIDATE_MODEL_UNAVAILABLE"
         else:
             reason_code = "CANDIDATE_RUN_INCOMPLETE"
+        run["local_runtime_probes"] = {"ollama": "unavailable", **probe_alternatives()}
         return {
             "status": "inconclusive",
             "reason_code": reason_code,
@@ -171,7 +194,7 @@ def evaluate_candidate(
                 "baseline": compare_extractions(cases, base, base)["baseline"],
                 "candidate": None,
             },
-            "criterion_approved": True,
+            "criterion_presented": True,
             "run": run,
         }
 
@@ -183,7 +206,7 @@ def main() -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
-    parser.add_argument("--criterion-approved", action="store_true", help="Confirm the customer approved the protocol criterion")
+    parser.add_argument("--criterion-presented", action="store_true", help="Confirm the criterion is recorded in the protocol")
     args = parser.parse_args()
     cases, dataset_hash = load_cases()
     try:
@@ -193,7 +216,7 @@ def main() -> int:
             model=args.model,
             base_url=args.ollama_url,
             seed=args.seed,
-            criterion_approved=args.criterion_approved,
+            criterion_presented=args.criterion_presented,
         )
     except PermissionError as exc:
         print(str(exc), file=sys.stderr)

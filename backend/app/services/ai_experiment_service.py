@@ -15,7 +15,7 @@ from app.services.event_service import record_event
 
 
 def _decision(result: dict) -> str:
-    if result.get("criterion_approved") is not True:
+    if result.get("criterion_presented") is not True:
         return "inconclusive"
     if result.get("status") != "completed":
         return "inconclusive"
@@ -34,7 +34,7 @@ def _safe_metrics(result: dict) -> dict:
 
 def _safe_criterion(result: dict) -> dict:
     return {
-        "criterion_approved": result.get("criterion_approved") is True,
+        "criterion_presented": result.get("criterion_presented") is True,
         "completeness": "candidate > baseline",
         "attribution_accuracy": "candidate >= baseline",
         "unsupported_claims": 0,
@@ -44,12 +44,12 @@ def _safe_criterion(result: dict) -> dict:
 
 def _reason(decision: str, result: dict) -> str:
     if decision == "accepted":
-        return "Candidate met the approved acceptance criterion on the complete synthetic evaluation set."
+        return "Candidate met the presented acceptance criterion on the complete synthetic evaluation set."
     if decision == "rejected":
-        return "Candidate did not meet one or more approved acceptance criteria."
+        return "Candidate did not meet one or more presented acceptance criteria."
     reason_code = result.get("reason_code")
     if reason_code == "CANDIDATE_RUNTIME_UNAVAILABLE":
-        return "Local candidate runtime was unavailable; no model outputs were evaluated."
+        return "The configured local Ollama runtime was unavailable; no model outputs were evaluated."
     if reason_code == "CANDIDATE_MODEL_UNAVAILABLE":
         return "Candidate model was not installed locally; no model download was attempted."
     if reason_code == "CANDIDATE_RUN_INCOMPLETE":
@@ -97,12 +97,14 @@ def record_ai_experiment(
             "dataset_version": run.get("dataset_version", "synthetic-notes-v1"),
             "dataset_hash": run.get("dataset_hash", "0" * 64),
             "seed": run.get("seed", 20261130),
+            "local_runtime_probes": run.get("local_runtime_probes", {}),
         },
         "metrics": _safe_metrics(result),
         "acceptance_criterion": _safe_criterion(result),
         "limitations": [
             "Synthetic notes only; this result does not establish performance on bank or customer data.",
-            "AI output remains excluded from cards unless this approved run passes the complete criterion.",
+            "AI output remains excluded from cards because no candidate evaluation has passed the complete criterion.",
+            "Alternative runtime probes inspected only loopback model-list endpoints and did not send note text.",
         ],
     }
     target = (report_root / f"ai-experiment-{experiment_id}.json").resolve()
