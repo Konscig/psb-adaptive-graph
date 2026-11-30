@@ -46,9 +46,9 @@ description: "Task list for feature implementation"
 
 **Purpose**: Establish data integrity, safe local operation, persistence, and shared API behavior before story work.
 
-**⚠️ CRITICAL**: Story implementation depends on this phase. T006 is an external scope gate: until written customer disposition is recorded, keep the NBO scope change marked unapproved and do not claim the MVP satisfies the earlier customer requirement.
+**Scope gate**: T006 is resolved by the written clarification in `spec.md`, which the user confirmed is sufficient for this implementation. The MVP still does not claim to deliver the earlier NBO or similar-client requirement.
 
-- [ ] T006 Record the written customer disposition on replacing the earlier NBO/similar-client requirement with fact cards and descriptive comparison in artifacts/validation-report.md; leave approval unresolved if written confirmation is unavailable.
+- [X] T006 Record the written scope disposition in artifacts/validation-report.md: the user confirmed on 2026-11-30 that the written clarification in specs/001-dms-coverage-mvp/spec.md is sufficient for this gate.
 - [ ] T007 Set up SQLAlchemy sessions and the shared declarative model base in backend/app/persistence/database.py and backend/app/persistence/models/base.py.
 - [ ] T008 Implement DataPackageVersion, DataSource, and SourceObservation models in backend/app/persistence/models/packages.py and backend/app/persistence/models/sources.py; preserve separate synthetic/public manifests, immutable data_mode, source locator, observed_at, as_of_date, and SHA-256 fields.
 - [ ] T009 Implement synthetic client, profile, snapshot, product, and product-state models in backend/app/persistence/models/clients.py, backend/app/persistence/models/snapshots.py, and backend/app/persistence/models/products.py; preserve these constraints: source_client_id is unique and begins DEMO-; synthetic INN is DEMO- plus 10 digits with a valid checksum and is never sent to external search; nullable profile attributes remain NULL when unknown; snapshot_id + client_id and snapshot_date + version are unique; initial version is 1; one confirmed file creates exactly one snapshot for one date; snapshots cannot be updated or deleted and corrections create child versions; profile_id + product_id is unique; true means confirmed presence, false means explicitly absent in a complete synthetic snapshot, and NULL or a missing state means unknown; disconnected is false with disconnected_at and disconnected_at cannot precede connected_at. NBS catalog is limited to DMS and NS; bank products are context only.
@@ -61,7 +61,7 @@ description: "Task list for feature implementation"
 - [ ] T016 Implement and unit-test append-only event recording in backend/app/services/event_service.py and backend/tests/unit/test_event_service.py; write started and terminal events with operation/correlation IDs, role, snapshot/run references, UTC time, outcome, duration, and safe normalized parameters, and never log file, note, fact, excerpt, token, or secret contents.
 - [ ] T017 Add health and version/seed metadata endpoints in backend/app/api/v1/health.py and backend/app/api/v1/meta.py.
 
-**Checkpoint**: Shared persistence, data-mode boundaries, safe local configuration, and event recording are ready; the customer-scope gate remains visible until written disposition is recorded.
+**Checkpoint**: Shared persistence, data-mode boundaries, safe local configuration, and event recording are ready; the written scope disposition is recorded and the MVP boundary remains explicit.
 
 ---
 
@@ -288,7 +288,7 @@ description: "Task list for feature implementation"
 ### Phase Dependencies
 
 - Setup (Phase 1): no dependencies; T001 and T002 can start in parallel.
-- Foundational (Phase 2): depends on Setup; T006 is a scope gate required before claiming customer-approved scope, and the plan records it as an unresolved input before implementation.
+- Foundational (Phase 2): depends on Setup; T006 is complete and its written scope disposition is recorded before user-story implementation.
 - User stories: depend on the foundational phase and T006; proceed in the P1 order listed, then P2.
 - Polish (Phase 12): depends on all desired stories and both seed packages; performance and acceptance outcomes are recorded only after actual runs.
 
@@ -371,7 +371,7 @@ description: "Task list for feature implementation"
 ### MVP First (User Story 1 Only)
 
 1. Complete Phase 1 Setup.
-2. Complete Phase 2 Foundation and resolve T006 before claiming scope approval.
+2. Complete Phase 2 Foundation; preserve the recorded T006 disposition and do not claim that the MVP implements NBO.
 3. Complete Phase 3 User Story 1.
 4. Run and record the import, validation, correction/version, and synthetic-seed acceptance checks.
 5. Stop and review the MVP increment before adding the other stories.
@@ -386,7 +386,7 @@ description: "Task list for feature implementation"
 
 ## Notes
 
-- The earlier NBO/similar-client scope change remains unapproved until written customer disposition is recorded; do not present the current feature scope as customer-approved without it.
+- The written disposition for replacing NBO/similar-client scope is recorded in `spec.md` and `artifacts/validation-report.md`; the implemented MVP remains limited to fact cards and descriptive comparison.
 - The AI model is a candidate only. Record the metric and criterion with the customer before evaluation; include AI in the card only after the success gate passes, otherwise keep the non-AI workflow.
 - Synthetic and public datasets remain separate. Public source terms must be checked before use; no live public-data collection or commercial source without authorization is included.
 - Performance targets apply only where stated in the specification: record LCP p75 against 2.5 seconds on the agreed demo machine; record 1k/10k/100k timings without inventing pass thresholds.
