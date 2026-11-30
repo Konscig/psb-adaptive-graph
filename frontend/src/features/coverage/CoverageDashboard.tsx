@@ -10,6 +10,7 @@ import { listSnapshots, type Snapshot } from "../../api/imports";
 import type { DemoRole } from "./DemoRoleSwitcher";
 import { CoverageGraph } from "./graph/CoverageGraph";
 import { EvidenceCardPanel } from "../evidence-cards/EvidenceCardPanel";
+import { BundleAnalysisPanel } from "../bundles/BundleAnalysisPanel";
 
 const EMPTY_FACETS: SnapshotFacets = {
   region: [],
@@ -267,6 +268,7 @@ export function CoverageDashboard({ role = "analysis" }: { role?: DemoRole }) {
         </>
       )}
       {selectedSnapshotId && <EvidenceCardPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} />}
+      {selectedSnapshotId && <BundleAnalysisPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} />}
     </section>
   );
 }

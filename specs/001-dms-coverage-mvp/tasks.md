@@ -147,15 +147,15 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 5
 
-- [ ] T044 [P] [US5] Write failing bundle-calculation tests for known-state denominators, unknown counts, joint_count, low_n >= 1, and suppression at joint_count < low_n in backend/tests/unit/test_bundle_analysis.py.
-- [ ] T045 [P] [US5] Write failing API contract tests for saved low_n, default UI value 5, result history, and non-personalized output in backend/tests/contract/test_bundle_analyses_api.py.
-- [ ] T046 [P] [US5] Write failing integration tests proving a bundle run records the selected low_n and a related event in backend/tests/integration/test_bundle_history.py.
+- [X] T044 [P] [US5] Write failing bundle-calculation tests for known-state denominators, unknown counts, joint_count, low_n >= 1, and suppression at joint_count < low_n in backend/tests/unit/test_bundle_analysis.py.
+- [X] T045 [P] [US5] Write failing API contract tests for saved low_n, default UI value 5, result history, and non-personalized output in backend/tests/contract/test_bundle_analyses_api.py.
+- [X] T046 [P] [US5] Write failing integration tests proving a bundle run records the selected low_n and a related event in backend/tests/integration/test_bundle_history.py.
 
 ### Implementation for User Story 5
 
-- [ ] T047 [US5] Implement synthetic-only DMS+NS aggregation in backend/app/services/bundle_analysis_service.py; compute each share from its own known denominator and preserve unknown counts.
-- [ ] T048 [US5] Add bundle create/detail/history endpoints in backend/app/api/v1/bundle_analyses.py; accept integer low_n >= 1, default the UI to 5, persist the value with the run and event, and suppress only the aggregate when joint_count < low_n.
-- [ ] T049 [US5] Build the low_n control and aggregate result view in frontend/src/features/bundles/BundleAnalysisPanel.tsx; explain suppression and never produce a client-level recommendation.
+- [X] T047 [US5] Implement synthetic-only DMS+NS aggregation in backend/app/services/bundle_analysis_service.py; compute each share from its own known denominator and preserve unknown counts.
+- [X] T048 [US5] Add bundle create/detail/history endpoints in backend/app/api/v1/bundle_analyses.py; accept integer low_n >= 1, default the UI to 5, persist the value with the run and event, and suppress only the aggregate when joint_count < low_n.
+- [X] T049 [US5] Build the low_n control and aggregate result view in frontend/src/features/bundles/BundleAnalysisPanel.tsx; explain suppression and never produce a client-level recommendation.
 
 **Checkpoint**: The DMS+NS result is reproducible and aggregate-only; the chosen low_n is visible and saved.
 

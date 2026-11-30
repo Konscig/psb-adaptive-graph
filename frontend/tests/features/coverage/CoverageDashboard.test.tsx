@@ -54,7 +54,13 @@ describe("CoverageDashboard", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      const payload = url.includes("/snapshots?") ? snapshots : url.includes("/snapshots/") ? snapshotDetails : graph;
+      const payload = url.includes("/bundle-analyses?")
+        ? { items: [], page: 1, limit: 20, total: 0 }
+        : url.includes("/snapshots?")
+          ? snapshots
+          : url.includes("/snapshots/")
+            ? snapshotDetails
+            : graph;
       return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
     }));
   });
