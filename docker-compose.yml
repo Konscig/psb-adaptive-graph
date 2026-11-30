@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: coverage
+      POSTGRES_USER: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d coverage"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      APP_DATABASE_URL: postgresql+psycopg://postgres@db:5432/coverage
+      APP_ALLOWED_ORIGIN: http://127.0.0.1:8000
+      APP_STORAGE_DIR: /app/storage
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - demo_storage:/app/storage
+      - ./data:/app/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  demo_storage:

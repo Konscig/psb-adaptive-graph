@@ -34,11 +34,11 @@ description: "Task list for feature implementation"
 
 **Purpose**: Create the local application skeleton and developer tooling.
 
-- [ ] T001 [P] Initialize the Python 3.13 FastAPI backend and lock dependencies in backend/pyproject.toml, backend/uv.lock, and backend/app/main.py.
-- [ ] T002 [P] Initialize the React 19 and TypeScript frontend build in frontend/package.json, frontend/package-lock.json, frontend/vite.config.ts, and frontend/src/main.tsx.
-- [ ] T003 Configure PostgreSQL 18 and the API container in docker-compose.yml and backend/Dockerfile; publish the demo only on 127.0.0.1 and serve the SPA and API from one origin.
-- [ ] T004 Configure pytest, Vitest, and Playwright commands in backend/pyproject.toml, frontend/package.json, frontend/vitest.config.ts, and frontend/playwright.config.ts.
-- [ ] T005 Create the local settings and CLI entry point in backend/app/settings.py and backend/app/cli.py, with no real-data credentials or external service secrets.
+- [X] T001 [P] Initialize the Python 3.13 FastAPI backend and lock dependencies in backend/pyproject.toml, backend/uv.lock, and backend/app/main.py.
+- [X] T002 [P] Initialize the React 19 and TypeScript frontend build in frontend/package.json, frontend/package-lock.json, frontend/vite.config.ts, and frontend/src/main.tsx.
+- [X] T003 Configure PostgreSQL 18 and the API container in docker-compose.yml and backend/Dockerfile; publish the demo only on 127.0.0.1 and serve the SPA and API from one origin.
+- [X] T004 Configure pytest, Vitest, and Playwright commands in backend/pyproject.toml, frontend/package.json, frontend/vitest.config.ts, and frontend/playwright.config.ts.
+- [X] T005 Create the local settings and CLI entry point in backend/app/settings.py and backend/app/cli.py, with no real-data credentials or external service secrets.
 
 ---
 

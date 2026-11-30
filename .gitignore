@@ -1,2 +1,16 @@
-.[v]env
+.venv/
+__pycache__/
+*.py[cod]
+backend/.venv/
+backend/.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+playwright-report/
+test-results/
+.coverage
+.env
+.env.*
+!.env.example
+*.log
 .DS_Store
