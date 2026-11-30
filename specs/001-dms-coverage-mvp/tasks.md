@@ -169,15 +169,15 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 7
 
-- [ ] T050 [P] [US7] Write failing backend tests for report/export field selection, synthetic-data labels, snapshot and filters_hash matching, prior-run retrieval, and public-mode rejection in backend/tests/integration/test_reports_exports.py.
-- [ ] T051 [P] [US7] Write failing frontend tests for graph-export formats and selected-field state in frontend/tests/features/exports/ExportDialog.test.tsx.
+- [X] T050 [P] [US7] Write failing backend tests for report/export field selection, synthetic-data labels, snapshot and filters_hash matching, prior-run retrieval, and public-mode rejection in backend/tests/integration/test_reports_exports.py.
+- [X] T051 [P] [US7] Write failing frontend tests for graph-export formats and selected-field state in frontend/tests/features/exports/ExportDialog.test.tsx.
 
 ### Implementation for User Story 7
 
-- [ ] T052 [US7] Implement ReportArtifact creation and history in backend/app/services/report_service.py; store selected fields, format, synthetic-data label, content hash, file path, exact snapshot versions, filters_hash, and run_id; support coverage and bundle runs without requiring P2 comparison reports.
-- [ ] T053 [US7] Render analytical reports as PDF and PPTX in backend/app/services/report_renderers.py using WeasyPrint for HTML/CSS-to-PDF and python-pptx for PPTX, as selected in research.md.
-- [ ] T054 [US7] Implement graph export in backend/app/api/v1/exports.py and frontend/src/features/coverage/graph/exportGraph.ts for PNG, SVG, PDF, and PPTX from the visible graph state, snapshot, filters, and selected fields; preserve the synthetic-data label in every format.
-- [ ] T055 [US7] Build the export-field selector and prior-run report history in frontend/src/features/exports/ExportDialog.tsx and frontend/src/features/exports/ReportHistory.tsx; reject public organization identifiers.
+- [X] T052 [US7] Implement ReportArtifact creation and history in backend/app/services/report_service.py; store selected fields, format, synthetic-data label, content hash, file path, exact snapshot versions, filters_hash, and run_id; support coverage and bundle runs without requiring P2 comparison reports.
+- [X] T053 [US7] Render analytical reports as PDF and PPTX in backend/app/services/report_renderers.py using WeasyPrint for HTML/CSS-to-PDF and python-pptx for PPTX, as selected in research.md.
+- [X] T054 [US7] Implement graph export in backend/app/api/v1/exports.py and frontend/src/features/coverage/graph/exportGraph.ts for PNG, SVG, PDF, and PPTX from the visible graph state, snapshot, filters, and selected fields; preserve the synthetic-data label in every format.
+- [X] T055 [US7] Build the export-field selector and prior-run report history in frontend/src/features/exports/ExportDialog.tsx and frontend/src/features/exports/ReportHistory.tsx; reject public organization identifiers.
 
 **Checkpoint**: Exported graph/report matches the displayed synthetic result; previous reports can be reopened and are linked to their source run.
 

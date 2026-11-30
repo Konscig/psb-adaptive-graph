@@ -12,6 +12,8 @@ from app.api.v1.snapshots import router as snapshots_router
 from app.api.v1.cards import router as cards_router
 from app.api.v1.card_feedback import router as card_feedback_router
 from app.api.v1.bundle_analyses import router as bundle_analyses_router
+from app.api.v1.reports import router as reports_router
+from app.api.v1.exports import router as exports_router
 
 router = APIRouter(route_class=StrictAPIRoute)
 router.include_router(health_router)
@@ -23,3 +25,5 @@ router.include_router(clients_router)
 router.include_router(cards_router)
 router.include_router(card_feedback_router)
 router.include_router(bundle_analyses_router)
+router.include_router(reports_router)
+router.include_router(exports_router)

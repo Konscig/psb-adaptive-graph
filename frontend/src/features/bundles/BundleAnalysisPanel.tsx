@@ -20,10 +20,12 @@ export function BundleAnalysisPanel({
   snapshotId,
   filters,
   role,
+  onRunCreated,
 }: {
   snapshotId: string;
   filters: Record<string, unknown>;
   role: DemoRole;
+  onRunCreated?: (result: BundleResult) => void;
 }) {
   const [lowN, setLowN] = useState(5);
   const [result, setResult] = useState<BundleResult | null>(null);
@@ -49,6 +51,7 @@ export function BundleAnalysisPanel({
       const response = await createBundleAnalysis(snapshotId, filters, lowN, role);
       setResult(response);
       setHistory((current) => [response, ...current.filter((item) => item.run_id !== response.run_id)]);
+      onRunCreated?.(response);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось выполнить анализ ДМС + НС");
     } finally {

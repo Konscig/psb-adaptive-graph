@@ -9,6 +9,7 @@ frontend/coverage/
 playwright-report/
 test-results/
 .coverage
+storage/
 .env
 .env.*
 !.env.example

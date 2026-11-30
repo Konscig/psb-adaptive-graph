@@ -56,6 +56,8 @@ describe("CoverageDashboard", () => {
       const url = String(input);
       const payload = url.includes("/bundle-analyses?")
         ? { items: [], page: 1, limit: 20, total: 0 }
+        : url.includes("/reports?")
+          ? { items: [], page: 1, limit: 100, total: 0 }
         : url.includes("/snapshots?")
           ? snapshots
           : url.includes("/snapshots/")
@@ -69,7 +71,7 @@ describe("CoverageDashboard", () => {
     render(<CoverageDashboard />);
 
     expect(await screen.findByText(/известное состояние ДМС/)).toBeInTheDocument();
-    expect(screen.getByText("СИНТЕТИЧЕСКИЕ ДАННЫЕ")).toBeInTheDocument();
+    expect(screen.getAllByText("СИНТЕТИЧЕСКИЕ ДАННЫЕ").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Пользователь анализа/)).toBeInTheDocument();
     expect(screen.getAllByText(/Неизвестно/).length).toBeGreaterThan(0);
     expect(screen.getAllByText("Не обнаружен").length).toBeGreaterThan(0);

@@ -11,6 +11,8 @@ import type { DemoRole } from "./DemoRoleSwitcher";
 import { CoverageGraph } from "./graph/CoverageGraph";
 import { EvidenceCardPanel } from "../evidence-cards/EvidenceCardPanel";
 import { BundleAnalysisPanel } from "../bundles/BundleAnalysisPanel";
+import { ExportDialog } from "../exports/ExportDialog";
+import type { BundleResult } from "../../api/bundles";
 
 const EMPTY_FACETS: SnapshotFacets = {
   region: [],
@@ -52,6 +54,7 @@ export function CoverageDashboard({ role = "analysis" }: { role?: DemoRole }) {
   const [loadingSnapshots, setLoadingSnapshots] = useState(true);
   const [loadingGraph, setLoadingGraph] = useState(false);
   const [error, setError] = useState("");
+  const [currentBundleRun, setCurrentBundleRun] = useState<BundleResult | null>(null);
 
   const selectedSnapshot = snapshots.find((snapshot) => snapshot.snapshot_id === selectedSnapshotId) ?? null;
   const aggregates = graph?.aggregates ?? [];
@@ -268,7 +271,8 @@ export function CoverageDashboard({ role = "analysis" }: { role?: DemoRole }) {
         </>
       )}
       {selectedSnapshotId && <EvidenceCardPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} />}
-      {selectedSnapshotId && <BundleAnalysisPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} />}
+      {selectedSnapshotId && <BundleAnalysisPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} onRunCreated={setCurrentBundleRun} />}
+      {selectedSnapshotId && graph && <ExportDialog snapshotId={selectedSnapshotId} filters={cardFilters} filtersHash={graph.filters_hash} groupBy={groupBy} level="clients" includeContext={includeContext} highlightedClientId={highlightedClientId} role={role} currentBundleRun={currentBundleRun} />}
     </section>
   );
 }
