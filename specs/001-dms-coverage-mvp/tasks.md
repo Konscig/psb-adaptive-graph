@@ -191,17 +191,17 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 8
 
-- [ ] T056 [P] [US8] Write failing evaluation tests for completeness above baseline, attribution accuracy not below baseline, zero unsupported claims, and absence of public/manager-feedback inputs in backend/tests/integration/test_ai_evaluation.py.
-- [ ] T057 [P] [US8] Write failing card-gate tests proving failed or incomplete AI evaluation leaves cards on the non-AI path in backend/tests/unit/test_ai_card_gate.py.
+- [X] T056 [P] [US8] Write failing evaluation tests for completeness above baseline, attribution accuracy not below baseline, zero unsupported claims, and absence of public/manager-feedback inputs in backend/tests/integration/test_ai_evaluation.py.
+- [X] T057 [P] [US8] Write failing card-gate tests proving failed or incomplete AI evaluation leaves cards on the non-AI path in backend/tests/unit/test_ai_card_gate.py.
 
 ### Implementation for User Story 8
 
-- [ ] T058 [US8] Record the extraction hypothesis, metrics, acceptance criterion, independent cases, and baseline in ai_experiments/protocol.md and present the criterion to the customer before running the experiment.
-- [ ] T059 [US8] Prepare independent synthetic evaluation cases with expected excerpts in ai_experiments/datasets/v1/cases.jsonl; exclude public facts, bank data, and manager feedback.
-- [ ] T060 [US8] Implement the non-AI rules/template extractor in ai_experiments/scripts/baseline_extractor.py and version its rules.
-- [ ] T061 [US8] Implement the offline candidate-model runner in ai_experiments/scripts/evaluate_extraction.py; record runtime/model/prompt versions, parameters, dataset version/hash, seed, and results without adding an always-on AI dependency.
+- [X] T058 [US8] Record the extraction hypothesis, metrics, acceptance criterion, independent cases, and baseline in ai_experiments/protocol.md and present the criterion to the customer before running the experiment.
+- [X] T059 [US8] Prepare independent synthetic evaluation cases with expected excerpts in ai_experiments/datasets/v1/cases.jsonl; exclude public facts, bank data, and manager feedback.
+- [X] T060 [US8] Implement the non-AI rules/template extractor in ai_experiments/scripts/baseline_extractor.py and version its rules.
+- [X] T061 [US8] Implement the offline candidate-model runner in ai_experiments/scripts/evaluate_extraction.py; record runtime/model/prompt versions, parameters, dataset version/hash, seed, and results without adding an always-on AI dependency.
 - [ ] T062 [US8] Store the AIExperiment decision and outcome report in backend/app/services/ai_experiment_service.py and ai_experiments/reports/v1/; record positive, negative, or inconclusive result and limitations; record started and terminal events through event_service from the offline CLI/service using safe metadata, with no HTTP experiment endpoint.
-- [ ] T063 [US8] Add the conditional AI evidence gate in backend/app/services/ai_result_gate.py and frontend/src/features/evidence-cards/AIResult.tsx; include only successful synthetic-note results with model version and exact excerpt, clearly separated from verified facts.
+- [X] T063 [US8] Add the conditional AI evidence gate in backend/app/services/ai_result_gate.py and frontend/src/features/evidence-cards/AIResult.tsx; include only successful synthetic-note results with model version and exact excerpt, clearly separated from verified facts.
 
 **Checkpoint**: The experiment is reported regardless of outcome; an unsuccessful or unapproved result leaves the MVP fully usable without AI.
 
@@ -215,15 +215,15 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 9
 
-- [ ] T064 [P] [US9] Write failing integration tests for started/terminal event pairs, ordering, references, persistence after restart, and absence of file/note/fact contents in backend/tests/integration/test_event_journal.py.
-- [ ] T065 [P] [US9] Write failing end-to-end journal tests for role, filter, import, analysis, feedback, and export event visibility in frontend/tests/e2e/journal-flow.spec.ts.
+- [X] T064 [P] [US9] Write failing integration tests for started/terminal event pairs, ordering, references, persistence after restart, and absence of file/note/fact contents in backend/tests/integration/test_event_journal.py.
+- [X] T065 [P] [US9] Write failing end-to-end journal tests for role, filter, import, analysis, feedback, and export event visibility in frontend/tests/e2e/journal-flow.spec.ts.
 
 ### Implementation for User Story 9
 
-- [ ] T066 [US9] Instrument mode/role/snapshot/filter changes, previews and import errors, snapshot confirmations/revisions, coverage/card/bundle runs, card opens/feedback, reports, and exports in backend/app/api/v1/imports.py, backend/app/api/v1/snapshots.py, backend/app/api/v1/coverage.py, backend/app/api/v1/cards.py, backend/app/api/v1/bundle_analyses.py, backend/app/api/v1/reports.py, backend/app/api/v1/exports.py, and frontend/src/features/journal/interactionEvents.ts; record safe parameters, UTC start/end status, outcome, and linked IDs. Comparison events are added with T073; offline AI events are added with T062.
-- [ ] T067 [US9] Add paginated event list/detail endpoints with filters in backend/app/api/v1/events.py; expose report/import/run references without returning original contents.
-- [ ] T068 [US9] Build the event journal view with chronological rows, outcome, role, filters, and linked details in frontend/src/features/journal/JournalView.tsx.
-- [ ] T069 [US9] Add manual demo-history cleanup in backend/app/cli.py and confirm persisted events survive app restart until that cleanup runs.
+- [X] T066 [US9] Instrument mode/role/snapshot/filter changes, previews and import errors, snapshot confirmations/revisions, coverage/card/bundle runs, card opens/feedback, reports, and exports in backend/app/api/v1/imports.py, backend/app/api/v1/snapshots.py, backend/app/api/v1/coverage.py, backend/app/api/v1/cards.py, backend/app/api/v1/bundle_analyses.py, backend/app/api/v1/reports.py, backend/app/api/v1/exports.py, and frontend/src/features/journal/interactionEvents.ts; record safe parameters, UTC start/end status, outcome, and linked IDs. Comparison events are added with T073; offline AI events are added with T062.
+- [X] T067 [US9] Add paginated event list/detail endpoints with filters in backend/app/api/v1/events.py; expose report/import/run references without returning original contents.
+- [X] T068 [US9] Build the event journal view with chronological rows, outcome, role, filters, and linked details in frontend/src/features/journal/JournalView.tsx.
+- [X] T069 [US9] Add manual demo-history cleanup in backend/app/cli.py and confirm persisted events survive app restart until that cleanup runs.
 
 **Checkpoint**: Significant operations and results can be traced after restart; the journal contains metadata and links, not copied source data.
 

@@ -7,7 +7,9 @@ from pathlib import Path
 
 from app import __version__
 from app.persistence.database import SessionLocal
+from app.persistence.models import SystemEvent
 from app.services.synthetic_seed import load_seed_package, validate_seed_package, write_seed_package
+from sqlalchemy import delete, func, select, text
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -21,7 +23,24 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--path", type=Path, default=Path("data"))
     load = subparsers.add_parser("load-demo-package", help="Load the synthetic demo package into the local database")
     load.add_argument("--path", type=Path, default=Path("data"))
+    evaluate_ai = subparsers.add_parser("evaluate-ai", help="Run the approved offline synthetic-note AI experiment")
+    evaluate_ai.add_argument("--model", default="qwen3:4b")
+    evaluate_ai.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    evaluate_ai.add_argument("--seed", type=int, default=20261130)
+    evaluate_ai.add_argument("--criterion-approved", action="store_true", help="Confirm customer approval recorded in ai_experiments/protocol.md")
+    cleanup = subparsers.add_parser("clear-demo-history", help="Delete the persistent local event journal")
+    cleanup.add_argument("--confirm", action="store_true", help="Confirm permanent deletion of journal events")
     return parser
+
+
+def clear_demo_history(session) -> int:
+    """Delete only the append-only event journal; leave snapshots and source packages intact."""
+    count = session.scalar(select(func.count()).select_from(SystemEvent)) or 0
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(text("SET LOCAL app.demo_cleanup = 'on'"))
+    session.execute(delete(SystemEvent))
+    session.commit()
+    return count
 
 
 def main() -> int:
@@ -33,6 +52,38 @@ def main() -> int:
         package_path, manifest_path = write_seed_package(seed=args.seed)
         print(f"Synthetic package: {package_path}")
         print(f"Synthetic manifest: {manifest_path}")
+        return 0
+    if args.command == "evaluate-ai":
+        repo_root = Path(__file__).resolve().parents[2]
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        from ai_experiments.scripts.evaluate_extraction import evaluate_candidate, load_cases
+        from app.services.ai_experiment_service import record_ai_experiment
+
+        try:
+            cases, dataset_hash = load_cases()
+            result = evaluate_candidate(
+                cases=cases,
+                dataset_hash=dataset_hash,
+                model=args.model,
+                base_url=args.ollama_url,
+                seed=args.seed,
+                criterion_approved=args.criterion_approved,
+            )
+        except PermissionError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        with SessionLocal() as session:
+            report = record_ai_experiment(session, result)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["decision"] in {"accepted", "rejected"} else 1
+    if args.command == "clear-demo-history":
+        if not args.confirm:
+            print("Permanent event-journal deletion requires --confirm", file=sys.stderr)
+            return 2
+        with SessionLocal() as session:
+            removed = clear_demo_history(session)
+        print(f"Deleted {removed} journal events")
         return 0
     if args.command in {"validate-package", "load-demo-package"}:
         data_root = args.path

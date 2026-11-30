@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchCoverageGraph,
   fetchSnapshotFacets,
@@ -13,6 +13,7 @@ import { EvidenceCardPanel } from "../evidence-cards/EvidenceCardPanel";
 import { BundleAnalysisPanel } from "../bundles/BundleAnalysisPanel";
 import { ExportDialog } from "../exports/ExportDialog";
 import type { BundleResult } from "../../api/bundles";
+import { recordInteraction } from "../journal/interactionEvents";
 
 const EMPTY_FACETS: SnapshotFacets = {
   region: [],
@@ -35,6 +36,7 @@ function percent(value: number | null) {
 }
 
 export function CoverageDashboard({ role = "analysis" }: { role?: DemoRole }) {
+  const lastLoggedFilterHash = useRef<string | null>(null);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState("");
   const [facets, setFacets] = useState<SnapshotFacets>(EMPTY_FACETS);
@@ -137,6 +139,18 @@ export function CoverageDashboard({ role = "analysis" }: { role?: DemoRole }) {
   }, [selectedSnapshotId, groupBy, region, segment, activityType, isActive, dmsState, contextProduct, matchUnknown, includeContext]);
 
   useEffect(() => {
+    const filtersHash = graph?.filters_hash;
+    if (!filtersHash) return;
+    if (lastLoggedFilterHash.current === null) {
+      lastLoggedFilterHash.current = filtersHash;
+      return;
+    }
+    if (lastLoggedFilterHash.current === filtersHash) return;
+    lastLoggedFilterHash.current = filtersHash;
+    recordInteraction("ui.filters_changed", { demoRole: role, snapshotId: selectedSnapshotId, filtersHash });
+  }, [graph?.filters_hash, role, selectedSnapshotId]);
+
+  useEffect(() => {
     if (!selectedSnapshotId || search.trim().length < 2) {
       setHighlightedClientId(null);
       setSearchCount(null);
@@ -191,7 +205,17 @@ export function CoverageDashboard({ role = "analysis" }: { role?: DemoRole }) {
             id="coverage-snapshot"
             value={selectedSnapshotId}
             onChange={(event) => {
-              setSelectedSnapshotId(event.currentTarget.value);
+              const nextSnapshotId = event.currentTarget.value;
+              const nextSnapshot = snapshots.find((snapshot) => snapshot.snapshot_id === nextSnapshotId);
+              if (nextSnapshot && nextSnapshotId !== selectedSnapshotId) {
+                recordInteraction("ui.snapshot_selected", {
+                  demoRole: role,
+                  snapshotId: nextSnapshot.snapshot_id,
+                  snapshotVersion: nextSnapshot.version,
+                });
+                lastLoggedFilterHash.current = null;
+              }
+              setSelectedSnapshotId(nextSnapshotId);
               setRegion(""); setSegment(""); setActivityType(""); setDmsState(""); setContextProduct("");
             }}
             disabled={loadingSnapshots || snapshots.length === 0}

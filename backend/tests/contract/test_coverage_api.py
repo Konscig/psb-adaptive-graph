@@ -7,6 +7,7 @@ from app.persistence.models import (
     ClientSnapshotProfile,
     DataSnapshot,
     Product,
+    SystemEvent,
     SyntheticClient,
 )
 from app.services.synthetic_seed import generate_seed_package, load_seed_package
@@ -49,6 +50,13 @@ def test_graph_returns_summary_legend_filters_and_hash(api_client, db_session):
     assert all(node["dms_state"] == "absent" for node in body["nodes"] if node["type"] == "client")
     assert all(edge["type"] != "uses_product" for edge in body["edges"])
     assert {item["state"] for item in body["legend"]} >= {"present", "absent", "disconnected", "unknown"}
+    events = list(db_session.scalars(select(SystemEvent).where(SystemEvent.event_type == "coverage.run")))
+    assert {item.phase for item in events} == {"started", "succeeded"}
+    started = next(item for item in events if item.phase == "started")
+    succeeded = next(item for item in events if item.phase == "succeeded")
+    assert started.operation_id == succeeded.operation_id
+    assert succeeded.previous_event_id == started.event_id
+    assert all(item.parameters_json.get("filters_hash") in {None, body["filters_hash"]} for item in events)
 
 
 def test_client_search_matches_display_name_client_id_and_synthetic_inn(api_client, db_session):

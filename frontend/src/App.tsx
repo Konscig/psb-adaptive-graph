@@ -3,9 +3,17 @@ import { ImportWorkflow } from "./features/import/ImportWorkflow";
 import { SnapshotRevisionPanel } from "./features/import/SnapshotRevisionPanel";
 import { CoverageDashboard } from "./features/coverage/CoverageDashboard";
 import { DemoRoleSwitcher, type DemoRole } from "./features/coverage/DemoRoleSwitcher";
+import { JournalView } from "./features/journal/JournalView";
+import { recordInteraction } from "./features/journal/interactionEvents";
 
 export default function App() {
   const [role, setRole] = useState<DemoRole>("analysis");
+  const [showJournal, setShowJournal] = useState(false);
+
+  function changeRole(nextRole: DemoRole) {
+    setRole(nextRole);
+    recordInteraction("ui.role_changed", { demoRole: nextRole });
+  }
 
   return (
     <main className="app-shell">
@@ -18,7 +26,11 @@ export default function App() {
         </p>
       </header>
       <div className="workspace-stack">
-        <DemoRoleSwitcher role={role} onChange={setRole} />
+        <DemoRoleSwitcher role={role} onChange={changeRole} />
+        <button type="button" className="button button-secondary journal-toggle" aria-expanded={showJournal} onClick={() => setShowJournal((current) => !current)}>
+          Журнал событий
+        </button>
+        {showJournal && <JournalView />}
         <CoverageDashboard role={role} />
         {role === "administrator" && (
           <>

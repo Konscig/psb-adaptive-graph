@@ -1,13 +1,16 @@
 """Synthetic DMS coverage graph and aggregate endpoint."""
 
 from typing import Literal
-from uuid import UUID
+import time
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.domain.filters import FilterValidationError
 from app.persistence.database import get_session
+from app.persistence.models import DataSnapshot
+from app.services.event_service import record_event
 from app.services.coverage_service import (
     GROUP_FIELDS,
     CoverageError,
@@ -57,6 +60,17 @@ def coverage_graph(
         employees_max=employees_max,
         match_unknown_attributes=match_unknown_attributes,
     )
+    operation_id = uuid4()
+    started_at = time.monotonic()
+    started = record_event(
+        session,
+        operation_id=operation_id,
+        event_type="coverage.run",
+        phase="started",
+        snapshot_ids=[snapshot_id],
+        parameters={"snapshot_id": str(snapshot_id), "data_mode": "synthetic"},
+    )
+    session.commit()
     try:
         selection = select_coverage_clients(
             session,
@@ -66,6 +80,20 @@ def coverage_graph(
             group=group if level == "clients" else None,
         )
     except (CoverageError, FilterValidationError) as exc:
+        session.rollback()
+        record_event(
+            session,
+            operation_id=operation_id,
+            previous_event_id=started.event_id,
+            event_type="coverage.run",
+            phase="failed",
+            snapshot_ids=[snapshot_id],
+            outcome_code=exc.code,
+            duration_ms=int((time.monotonic() - started_at) * 1000),
+            message_code=exc.code,
+            parameters={"snapshot_id": str(snapshot_id), "data_mode": "synthetic"},
+        )
+        session.commit()
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
 
     aggregates = aggregate_clients(selection.clients, group_by=group_by)
@@ -134,7 +162,26 @@ def coverage_graph(
         "truncated": False,
         "aggregated": False,
     }
-    return aggregate_large_graph(graph)
+    result = aggregate_large_graph(graph)
+    snapshot = session.get(DataSnapshot, snapshot_id)
+    record_event(
+        session,
+        operation_id=operation_id,
+        previous_event_id=started.event_id,
+        event_type="coverage.run",
+        phase="succeeded",
+        snapshot_ids=[snapshot_id],
+        snapshot_versions=[{
+            "snapshot_id": str(snapshot_id),
+            "snapshot_date": snapshot.snapshot_date.isoformat(),
+            "version": snapshot.version,
+        }] if snapshot else [],
+        outcome_code="COVERAGE_READY",
+        duration_ms=int((time.monotonic() - started_at) * 1000),
+        parameters={"snapshot_id": str(snapshot_id), "filters_hash": selection.filters_hash, "data_mode": "synthetic"},
+    )
+    session.commit()
+    return result
 
 
 def _query_filters(
