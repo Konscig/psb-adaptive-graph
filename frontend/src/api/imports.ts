@@ -77,9 +77,9 @@ export async function confirmSnapshot(input: {
   });
 }
 
-export async function listSnapshots() {
+export async function listSnapshots(latestOnly = false) {
   return request<{ items: Snapshot[]; page: number; limit: number; total: number }>(
-    "/api/v1/snapshots?latest_only=false&limit=200",
+    `/api/v1/snapshots?latest_only=${latestOnly}&limit=200`,
   );
 }
 

@@ -4,6 +4,8 @@ from fastapi import APIRouter
 
 from app.api.strict_route import StrictAPIRoute
 from app.api.v1.health import router as health_router
+from app.api.v1.coverage import router as coverage_router
+from app.api.v1.clients import router as clients_router
 from app.api.v1.imports import router as imports_router
 from app.api.v1.meta import router as meta_router
 from app.api.v1.snapshots import router as snapshots_router
@@ -13,3 +15,5 @@ router.include_router(health_router)
 router.include_router(meta_router)
 router.include_router(imports_router)
 router.include_router(snapshots_router)
+router.include_router(coverage_router)
+router.include_router(clients_router)

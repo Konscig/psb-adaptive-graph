@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.persistence.database import get_session
-from app.persistence.models import ClientSnapshotProfile, DataSnapshot, ImportReport
+from app.persistence.models import ClientSnapshotProfile, DataSnapshot, ImportReport, Product
 from app.schemas.imports import ConfirmSnapshotRequest, SnapshotRevisionRequest
 from app.services.event_service import record_event
 from app.services.import_preview_service import ImportPreviewExpired, ImportPreviewNotFound
@@ -135,10 +135,26 @@ def read_snapshot(snapshot_id: UUID, session: Session = Depends(get_session)):
     report = session.get(ImportReport, snapshot.import_report_id) if snapshot.import_report_id else None
     facets = {
         "region": sorted({profile.region for profile in profiles if profile.region}),
+        "regional_centers": sorted({profile.region for profile in profiles if profile.region}),
         "segment": sorted({profile.segment for profile in profiles if profile.segment}),
         "city": sorted({profile.city for profile in profiles if profile.city}),
         "activity_type": sorted({profile.activity_type for profile in profiles if profile.activity_type}),
     }
+    context_tokens = {
+        token
+        for profile in profiles
+        for token in (profile.attributes_json or {}).get("bank_product_context", [])
+        if isinstance(token, str)
+    }
+    context_products = []
+    for product in session.scalars(select(Product).where(Product.product_kind == "bank").order_by(Product.name)):
+        aliases = (product.metadata_json or {}).get("context_aliases", [])
+        if product.code == "BANK-CONTEXT-SETTLEMENT":
+            aliases = [*aliases, "synthetic-settlement-account"]
+        if not (context_tokens & (set(aliases) | {product.code, str(product.product_id)})):
+            continue
+        context_products.append({"product_id": str(product.product_id), "code": product.code, "label": product.name})
+    facets["context_products"] = context_products
     return {
         **serialize_snapshot(snapshot),
         "profile_count": profile_count,

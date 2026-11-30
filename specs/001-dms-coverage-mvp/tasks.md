@@ -99,18 +99,18 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 2
 
-- [ ] T028 [P] [US2] Write failing coverage-service tests for filters, known-state denominators, unknown counts, and zero-denominator behavior in backend/tests/unit/test_coverage_service.py.
-- [ ] T029 [P] [US2] Write failing API contract tests for graph response, filters, search, and aggregation above 2,000 nodes in backend/tests/contract/test_coverage_api.py.
-- [ ] T030 [P] [US2] Write failing component tests for coverage summary, synthetic-data badge, legend, and role labeling in frontend/tests/features/coverage/CoverageDashboard.test.tsx.
+- [X] T028 [P] [US2] Write failing coverage-service tests for filters, known-state denominators, unknown counts, and zero-denominator behavior in backend/tests/unit/test_coverage_service.py.
+- [X] T029 [P] [US2] Write failing API contract tests for graph response, filters, search, and aggregation above 2,000 nodes in backend/tests/contract/test_coverage_api.py.
+- [X] T030 [P] [US2] Write failing component tests for coverage summary, synthetic-data badge, legend, and role labeling in frontend/tests/features/coverage/CoverageDashboard.test.tsx.
 
 ### Implementation for User Story 2
 
-- [ ] T031 [US2] Implement filtered coverage aggregation in backend/app/services/coverage_service.py; report present, absent, disconnected, and unknown separately, with a DMS edge only for confirmed presence and compute share only over known states.
-- [ ] T032 [US2] Add graph and client search endpoints in backend/app/api/v1/coverage.py and backend/app/api/v1/clients.py; preserve the same canonical filters and filters_hash.
-- [ ] T033 [US2] Implement graph aggregation for more than 2,000 nodes in backend/app/services/graph_aggregation.py; return a truncated/aggregated indicator while preserving summary counts and client search.
-- [ ] T034 [US2] Build default-latest date/version selection, region/segment/activity/client-status/DMS-state/bank-product-context filters, descriptive region/segment distributions, group denominators, an accessible status legend, and a visible synthetic-data badge in frontend/src/features/coverage/CoverageDashboard.tsx.
-- [ ] T035 [US2] Build the D3-force SVG graph, large-layout worker, search highlight, zoom, pan, and non-color status cues, a visible synthetic-data label, and a client-to-DMS edge only for confirmed presence in frontend/src/features/coverage/graph/CoverageGraph.tsx and frontend/src/features/coverage/graph/layout.worker.ts.
-- [ ] T036 [US2] Add the administrator/analysis role switch in frontend/src/features/coverage/DemoRoleSwitcher.tsx and label it as a UI demonstration rather than access protection.
+- [X] T031 [US2] Implement filtered coverage aggregation in backend/app/services/coverage_service.py; report present, absent, disconnected, and unknown separately, with a DMS edge only for confirmed presence and compute share only over known states.
+- [X] T032 [US2] Add graph and client search endpoints in backend/app/api/v1/coverage.py and backend/app/api/v1/clients.py; preserve the same canonical filters and filters_hash.
+- [X] T033 [US2] Implement graph aggregation for more than 2,000 nodes in backend/app/services/graph_aggregation.py; return a truncated/aggregated indicator while preserving summary counts and client search.
+- [X] T034 [US2] Build default-latest date/version selection, region/segment/activity/client-status/DMS-state/bank-product-context filters, descriptive region/segment distributions, group denominators, an accessible status legend, and a visible synthetic-data badge in frontend/src/features/coverage/CoverageDashboard.tsx.
+- [X] T035 [US2] Build the D3-force SVG graph, large-layout worker, search highlight, zoom, pan, and non-color status cues, a visible synthetic-data label, and a client-to-DMS edge only for confirmed presence in frontend/src/features/coverage/graph/CoverageGraph.tsx and frontend/src/features/coverage/graph/layout.worker.ts.
+- [X] T036 [US2] Add the administrator/analysis role switch in frontend/src/features/coverage/DemoRoleSwitcher.tsx and label it as a UI demonstration rather than access protection.
 
 **Checkpoint**: Graph, search, counts, and filters use the same selected snapshot and distinguish unknown from confirmed absence.
 

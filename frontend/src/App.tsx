@@ -1,7 +1,12 @@
+import { useState } from "react";
 import { ImportWorkflow } from "./features/import/ImportWorkflow";
 import { SnapshotRevisionPanel } from "./features/import/SnapshotRevisionPanel";
+import { CoverageDashboard } from "./features/coverage/CoverageDashboard";
+import { DemoRoleSwitcher, type DemoRole } from "./features/coverage/DemoRoleSwitcher";
 
 export default function App() {
+  const [role, setRole] = useState<DemoRole>("analysis");
+
   return (
     <main className="app-shell">
       <header className="app-header">
@@ -13,8 +18,14 @@ export default function App() {
         </p>
       </header>
       <div className="workspace-stack">
-        <ImportWorkflow />
-        <SnapshotRevisionPanel />
+        <DemoRoleSwitcher role={role} onChange={setRole} />
+        <CoverageDashboard role={role} />
+        {role === "administrator" && (
+          <>
+            <ImportWorkflow />
+            <SnapshotRevisionPanel />
+          </>
+        )}
       </div>
     </main>
   );
