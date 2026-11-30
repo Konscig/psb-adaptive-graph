@@ -1,5 +1,7 @@
 # psb-adaptive-graph
 
-Рабочая точка перед реализацией MVP: [baseline без данных Банка](./artifacts/mvp-baseline.md). В нём зафиксированы выбор синтетического набора вместо Kaggle, открытые источники, границы достоверности, сценарии проверки и порядок реализации.
+Текущая рабочая точка: [MVP baseline без данных Банка](./artifacts/mvp-baseline.md) и [сверка готовности к разработке](./artifacts/validation-report.md). Документы обновлены по ответу кейсхолдера от 25.11.2026 и scope-решению от 30.11.2026: ДМС — основной продукт, НС добавлен только для проверки связки «ДМС + НС» на синтетике.
 
-Связанные проектные артефакты: [бриф](./artifacts/brief.md), [USM](./artifacts/usm.md), [ER](./artifacts/er-diagram.md), [API](./artifacts/api-inventory.md), [C4](./artifacts/c4-architecture.md), [NFR](./artifacts/nfr.md) и [сверка](./artifacts/validation-report.md).
+Артефакты: [бриф](./artifacts/brief.md), [USM](./artifacts/usm.md), [ER-модель](./artifacts/er-diagram.md), [API Inventory](./artifacts/api-inventory.md), [C4](./artifacts/c4-architecture.md), [NFR](./artifacts/nfr.md), [схема полей](./artifacts/schema.xlsx). Предыдущий отчёт сверки сохранён как [архивная версия от 20.11.2026](./artifacts/validation-report_2026-11-20.md).
+
+Документы описывают постановку и порядок старта. В репозитории пока нет исходников приложения; перед кодом нужно уточнить контракт полей, назначить внутренний код НС, выбрать порог `low_n` и технологический стек, перечисленные в актуальной сверке.
