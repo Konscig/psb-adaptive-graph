@@ -15,6 +15,7 @@ from app.api.v1.bundle_analyses import router as bundle_analyses_router
 from app.api.v1.reports import router as reports_router
 from app.api.v1.exports import router as exports_router
 from app.api.v1.events import router as events_router
+from app.api.v1.comparisons import router as comparisons_router
 
 router = APIRouter(route_class=StrictAPIRoute)
 router.include_router(health_router)
@@ -29,3 +30,4 @@ router.include_router(bundle_analyses_router)
 router.include_router(reports_router)
 router.include_router(exports_router)
 router.include_router(events_router)
+router.include_router(comparisons_router)

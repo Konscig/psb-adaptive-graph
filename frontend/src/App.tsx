@@ -5,6 +5,7 @@ import { CoverageDashboard } from "./features/coverage/CoverageDashboard";
 import { DemoRoleSwitcher, type DemoRole } from "./features/coverage/DemoRoleSwitcher";
 import { JournalView } from "./features/journal/JournalView";
 import { recordInteraction } from "./features/journal/interactionEvents";
+import { ComparisonView } from "./features/comparisons/ComparisonView";
 
 export default function App() {
   const [role, setRole] = useState<DemoRole>("analysis");
@@ -32,6 +33,7 @@ export default function App() {
         </button>
         {showJournal && <JournalView />}
         <CoverageDashboard role={role} />
+        <ComparisonView role={role} />
         {role === "administrator" && (
           <>
             <ImportWorkflow />

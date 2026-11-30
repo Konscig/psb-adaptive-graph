@@ -60,6 +60,7 @@ def select_coverage_clients(
     filters: dict[str, Any] | None = None,
     group_by: str | None = None,
     group: str | None = None,
+    allow_unavailable_filter_values: bool = False,
 ) -> CoverageSelection:
     """Load and filter synthetic profiles for a single immutable snapshot."""
     try:
@@ -74,7 +75,12 @@ def select_coverage_clients(
 
     canonical = canonicalize_filters(filters)
     raw_rows = _load_client_rows(session, parsed_snapshot_id)
-    _validate_filter_values(session, raw_rows, canonical)
+    _validate_filter_values(
+        session,
+        raw_rows,
+        canonical,
+        allow_unavailable_values=allow_unavailable_filter_values,
+    )
     context_filters = [
         (item["state"], _context_tokens_for_filter(session, item["product_id"]))
         for item in canonical.get("context_products", [])
@@ -256,18 +262,25 @@ def _load_client_rows(session: Session, snapshot_id: UUID) -> list[dict[str, Any
     return rows
 
 
-def _validate_filter_values(session: Session, rows: list[dict[str, Any]], filters: dict[str, Any]) -> None:
+def _validate_filter_values(
+    session: Session,
+    rows: list[dict[str, Any]],
+    filters: dict[str, Any],
+    *,
+    allow_unavailable_values: bool = False,
+) -> None:
     dimensions = (
         ("regional_centers", "region"),
         ("cities", "city"),
         ("segments", "segment"),
         ("activity_types", "activity_type"),
     )
-    for filter_name, row_field in dimensions:
-        available = {row[row_field] for row in rows if row[row_field] is not None}
-        for value in filters.get(filter_name, []):
-            if value not in available:
-                raise FilterValidationError("FILTER_VALUE_NOT_AVAILABLE", f"Unknown {row_field} filter value: {value}")
+    if not allow_unavailable_values:
+        for filter_name, row_field in dimensions:
+            available = {row[row_field] for row in rows if row[row_field] is not None}
+            for value in filters.get(filter_name, []):
+                if value not in available:
+                    raise FilterValidationError("FILTER_VALUE_NOT_AVAILABLE", f"Unknown {row_field} filter value: {value}")
     for item in filters.get("context_products", []):
         if not _context_tokens_for_filter(session, item["product_id"]):
             raise FilterValidationError("CONTEXT_PRODUCT_NOT_BANK_PRODUCT", "The context filter must refer to a bank product")

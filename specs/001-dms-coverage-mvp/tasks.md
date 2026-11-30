@@ -237,14 +237,14 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 4
 
-- [ ] T070 [P] [US4] Write failing comparison-service tests for new/removed clients, product-state changes, filter entry/exit, and unknown-to-known transitions in backend/tests/unit/test_comparison_service.py.
-- [ ] T071 [P] [US4] Write failing API contract tests for two dates/versions and saved filter parameters, and started/terminal journal events in backend/tests/contract/test_comparisons_api.py.
+- [X] T070 [P] [US4] Write failing comparison-service tests for new/removed clients, product-state changes, filter entry/exit, and unknown-to-known transitions in backend/tests/unit/test_comparison_service.py.
+- [X] T071 [P] [US4] Write failing API contract tests for two dates/versions and saved filter parameters, and started/terminal journal events in backend/tests/contract/test_comparisons_api.py.
 
 ### Implementation for User Story 4
 
-- [ ] T072 [US4] Implement comparison results in backend/app/services/comparison_service.py; distinguish snapshot membership, DMS state, filter membership, and unknown-to-known changes.
-- [ ] T073 [US4] Add comparison create/detail endpoints in backend/app/api/v1/comparisons.py and backend/app/schemas/comparisons.py with canonical filters and input snapshot versions; record comparison start/end events through event_service after the route exists.
-- [ ] T074 [US4] Build the two-snapshot selector and change breakdown in frontend/src/features/comparisons/ComparisonView.tsx; show both dates/versions and applied filters.
+- [X] T072 [US4] Implement comparison results in backend/app/services/comparison_service.py; distinguish snapshot membership, DMS state, filter membership, and unknown-to-known changes.
+- [X] T073 [US4] Add comparison create/detail endpoints in backend/app/api/v1/comparisons.py and backend/app/schemas/comparisons.py with canonical filters and input snapshot versions; record comparison start/end events through event_service after the route exists.
+- [X] T074 [US4] Build the two-snapshot selector and change breakdown in frontend/src/features/comparisons/ComparisonView.tsx; show both dates/versions and applied filters.
 
 **Checkpoint**: Comparison output does not mislabel filter entry/exit as client creation or deletion.
 
