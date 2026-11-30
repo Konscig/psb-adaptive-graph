@@ -321,6 +321,7 @@ def _build_cards(
             "contradictions": contradictions,
             "information_gaps": sorted(set(gaps)),
             "questions": questions,
+            "ai_result": None,
             "status_reason": _status_reason(card_status),
             "rules_version": rules_version,
             "data_mode": "synthetic",

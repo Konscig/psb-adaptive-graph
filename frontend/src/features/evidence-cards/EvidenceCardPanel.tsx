@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { createCardRun, fetchCard, type CardRun, type EvidenceCard } from "../../api/cards";
 import type { DemoRole } from "../coverage/DemoRoleSwitcher";
 import { CardFeedbackForm } from "./CardFeedbackForm";
+import { AIResult } from "./AIResult";
+import { recordInteraction } from "../journal/interactionEvents";
 
 const STATUS_LABELS = {
   consider: "Есть основание для изучения",
@@ -73,6 +75,7 @@ export function EvidenceCardPanel({
     setError("");
     try {
       setSelected(await fetchCard(cardId));
+      recordInteraction("cards.opened", { demoRole: role, snapshotId, resourceId: cardId });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось открыть карточку");
     }
@@ -120,6 +123,7 @@ export function EvidenceCardPanel({
                     {fact.evidence.map((item) => <EvidenceSource key={item.evidence_id} evidence={item} />)}
                   </section>
                 )) : <p>Подтверждённых связанных фактов нет.</p>}
+                <AIResult result={selected.card_payload.ai_result} />
                 {selected.card_payload.contradictions.length > 0 && <><h4>Противоречия</h4><ul>{selected.card_payload.contradictions.map((item, index) => <li key={`${item.kind}-${index}`}>{item.kind}: {item.values.map(display).join(" / ")}</li>)}</ul></>}
                 {selected.card_payload.uncertain_evidence.length > 0 && <><h4>Неподтверждённые сведения</h4><ul>{selected.card_payload.uncertain_evidence.map((item) => <li key={item.evidence_id}>{item.kind}: привязка не подтверждена; в факты карточки не включено.</li>)}</ul></>}
                 {selected.card_payload.information_gaps.length > 0 && <><h4>Пробелы в данных</h4><ul>{selected.card_payload.information_gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul></>}

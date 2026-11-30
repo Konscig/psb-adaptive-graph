@@ -15,6 +15,14 @@ export type CardEvidence = {
   link_basis: string | null;
 };
 
+export type AIResultValue = {
+  kind: string;
+  value: string | number;
+  model_version: string;
+  exact_excerpt: string;
+  evidence_status: "ai_unverified";
+};
+
 export type EvidenceCard = {
   card_id: string;
   client_id: string;
@@ -39,6 +47,7 @@ export type EvidenceCard = {
     status_reason: string;
     rules_version: string;
     data_mode: "synthetic";
+    ai_result?: AIResultValue | null;
   };
   feedback?: Array<{ feedback_id: string; choice: string; reason: string; demo_role: string; created_at: string | null }>;
 };

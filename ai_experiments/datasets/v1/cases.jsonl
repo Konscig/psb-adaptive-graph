@@ -1,0 +1,8 @@
+{"case_id":"synthetic-note-001","data_mode":"synthetic","note":"В тестовой записи DEMO-101 числится 42 сотрудника.","expected_facts":[{"kind":"employee_count","value":42,"excerpt":"42 сотрудника"}]}
+{"case_id":"synthetic-note-002","data_mode":"synthetic","note":"По синтетической анкете DEMO-102 работают 87 человек.","expected_facts":[{"kind":"employee_count","value":87,"excerpt":"87 человек"}]}
+{"case_id":"synthetic-note-003","data_mode":"synthetic","note":"Синтетический профиль DEMO-103: команда из 31 человека.","expected_facts":[{"kind":"employee_count","value":31,"excerpt":"команда из 31 человека"}]}
+{"case_id":"synthetic-note-004","data_mode":"synthetic","note":"В заметке DEMO-104 указано: численность — 125 сотрудников.","expected_facts":[{"kind":"employee_count","value":125,"excerpt":"численность — 125 сотрудников"}]}
+{"case_id":"synthetic-note-005","data_mode":"synthetic","note":"Для DEMO-105 в тестовом описании указан штат 64 единицы.","expected_facts":[{"kind":"employee_count","value":64,"excerpt":"штат 64 единицы"}]}
+{"case_id":"synthetic-note-006","data_mode":"synthetic","note":"Синтетическая запись DEMO-106 сообщает о 19 занятых позициях.","expected_facts":[{"kind":"employee_count","value":19,"excerpt":"19 занятых позициях"}]}
+{"case_id":"synthetic-note-007","data_mode":"synthetic","note":"DEMO-107: штат организации составляет 203 работника.","expected_facts":[{"kind":"employee_count","value":203,"excerpt":"штат организации составляет 203 работника"}]}
+{"case_id":"synthetic-note-008","data_mode":"synthetic","note":"DEMO-108 планирует пересмотреть кадровые процессы в следующем квартале.","expected_facts":[]}
