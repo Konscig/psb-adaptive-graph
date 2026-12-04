@@ -34,7 +34,7 @@
 | ODS | **не включаем** | не «чем пользуется аналитик» в этом scope | — |
 | Parquet / Avro / HTML / RTF | **не включаем** | вне scope | — |
 
-PDF-скан — отдельный путь: VLM получает изображение страницы + промпт со схемой (`_ALIASES`), возвращает JSON. Не в первом шаге, но интерфейс (CIF) проектируется так, чтобы VLM-адаптер встал без изменений resolver'а.
+PDF-скан — отдельный путь (Фаза 4, интерфейс CIF готов): VLM получает изображение страницы + схему извлечения (Excel-поля + routing §3.1a, не «список _ALIASES»), вернув структуру → тот же LLM structured-output путь, не отдельный. Не в первом шаге.
 
 ## 3. Архитектура: трёхслойный pipeline
 
@@ -123,11 +123,11 @@ class CIFDocument:
 **Что меняется**: вместо `workbook.active` + первая строка = заголовок:
 
 1. Итерировать **все листы** (`workbook.worksheets`).
-2. Для каждого листа — собрать **все непустые ячейки** с координатами (не только от A1).
-3. Определить **регионы таблиц**: связные блоки непустых ячеек, разделённые ≥2 пустыми строками/колонками.
-4. Для каждого региона — снять `merged_cells`: заполнить все ячейки диапазона значением верхней-левой.
-5. Определить **границу header/body**: первая строка региона, где ≥1 ячейка матчится к `_ALIASES` — header; всё ниже — body. Если ни одна строка не матчится — весь регион body (для block-стратегии).
-6. Вернуть `CIFDocument` с одной таблицей на регион.
+2. Для каждого листа — собрать **все непустые ячейки** с координатами (не только от A1) → `CIFCell` + `CellOrigin` (лист, row, col).
+3. Определить **регионы таблиц** (структурная геометрия, НЕ семантика): связные блоки непустых ячеек, разделённые ≥2 пустыми строками/колонками. Никакого header/body-раздела — это работа LLM (rule-слой убран).
+4. Для каждого региона — снять `merged_cells`: заполнить все ячейки диапазона значением верхней-левой (структурная нормализация merged-диапазона, не извлечение).
+5. **Без** header-match'а, `_ALIASES`, block-detection. Весь регион — ячейки с origin'ами; первая строка НЕ привилегированна как заголовок (LLM решает по содержимому).
+6. Вернуть `CIFDocument` с одной таблицей на регион + prose (пусто для xlsx).
 
 **Безопасность**: те же лимиты (10 МБ, 50k строк, 2000 zip entries, запрет формул/макросов/external links) — применяются **до** разбора, в `parse_upload`.
 
@@ -148,12 +148,11 @@ class CIFDocument:
 
 **Зависимость**: `python-docx>=1.2,<2`.
 
-**Логика**:
-1. `document.tables` → каждая таблица → `CIFTable` (header = первая строка, body = остальные).
-2. `document.paragraphs` → для каждого параграфа: regex `^(.+?):\s+(.+)$` → `CIFFreeField(key, value)`. Ключ матчится к `_ALIASES` через `_normalize_header`.
-3. Параграфы без «:» → `prose` (не выбрасывается — Strategy 4 разберёт синтетические паттерны).
-4. Параграфы с «label: value» → `free_fields` (Strategy 2).
-5. `document.inline_shapes` / изображения → `warnings` (не обрабатываем в первом шаге; для DOCX-сканов — тот же путь, что PDF-scan, вне Фазы 0–3).
+**Логика** (структура, не извлечение — rule-слой убран; mapping/header/label решает LLM):
+1. `document.tables` → каждая таблица → `CIFTable` (ячейки с row/col/origin; первая строка НЕ привилегированна как header — LLM решает по содержимому; merged cells нормализованы структурно).
+2. `document.paragraphs` → raw structure: параграф, структурно похожий на «label: value» (наличие «:», форма) → `CIFFreeField(key, value)` **без** матчинга к `_ALIASES`/`_normalize_header` (семантика — LLM). Иначе → `prose` (не выбрасывается — LLM prose-extraction разберёт).
+3. Никакого regex-извлечения «label: value» = free_field с mapping'ом; только структурная форма, без семантики.
+4. `document.inline_shapes` / изображения → `warnings` (DOCX-скан — тот же VLM-путь Фазы 4, что PDF-scan).
 
 **Файл**: `app/services/format_adapters.py` — `parse_docx(content: bytes) -> CIFDocument`.
 
@@ -161,30 +160,27 @@ class CIFDocument:
 
 **Зависимость**: `pdfplumber>=0.11,<1`.
 
-**Логика**:
+**Логика** (структура, не извлечение; rule-слой убран):
 1. `pdfplumber.open(stream)` → для каждой страницы:
-   - `page.extract_tables()` → каждая таблица → `CIFTable` (первая строка = header если матчится к `_ALIASES`, иначе body).
+   - `page.extract_tables()` → каждая таблица → `CIFTable` (ячейки с row/col/bbox+origin; первая строка НЕ привилегированна как header — LLM решает; merged/spanning распознаются как ячейки с координатами, не header-матч).
    - `page.extract_text()` → `prose`.
-2. Если `extract_tables()` пусто, но `extract_text()` непусто → весь текст как `prose` + попытка regex-разбора на free_fields.
-3. `pdfplumber` не рендерит изображения — если страница не содержит extractable text (возвращает `None`/пусто) → `warnings.append("pdf_no_text_layer")` → **флаг для VLM-пути** (не в первом шаге).
+2. Если `extract_tables()` пусто, но `extract_text()` непусто → весь текст как `prose` (без regex-разбора на free_fields — regex-извлечение убрано; LLM prose-extraction разберёт).
+3. `pdfplumber` не рендерит изображения — если страница не содержит extractable text (`None`/пусто) → `warnings.append("pdf_no_text_layer")` → **флаг для VLM-пути** (Фаза 4, не в первом шаге).
+4. Никакого header-match'а к `_ALIASES`, regex label:value, block-detection в адаптере.
 
-**Безопасность**: лимит страниц (например, 200), лимит размера файла (10 МБ — уже есть), таймаут на open (pdfplumber может висеть на сломанных файлах).
+**Безопасность**: лимит страниц (например, 200), лимит размера файла (10 МБ — уже есть), таймаут на open (pdfplumber может висеть на сломанных файлах). Лимиты применяются до разбора.
 
 **Файл**: `app/services/format_adapters.py` — `parse_pdf_text(content: bytes) -> CIFDocument`.
 
 ### 4.5 `pdf_scan_vlm` (вне первого шага, интерфейс готов)
 
-**Не реализуем в первом шаге.** Но CIF проектируется так, чтобы адаптер встал:
+**Не реализуем в первом шаге.** Но CIF проектируется так, чтобы адаптер встал без изменений схемы (CIF — LLM-вход, один для всех путей):
 
 ```
-PDF bytes → render page to PNG (pymupdf) → Ollama VLM (qwen2.5-vl:3b) → JSON → CIFDocument
+PDF bytes → render page to PNG (pymupdf) → Ollama VLM (qwen2.5-vl:3b) → CIFDocument (ячейки+origin, confidence=0.7) → тот же LLM structured-output extraction (§3.2), не отдельный путь
 ```
 
-Промпт VLM: «Извлеки из документа следующие поля: [список `_ALIASES`]. Верни JSON: `{"fields": {...}, "tables": [...]}`. Если поле не найдено — не выдумывай.»
-
-VLM-адаптер возвращает `CIFDocument` с `confidence=0.7` на всех ячейках. Resolver применяет те же стратегии. Валидация — та же.
-
-**Файл (позже)**: `app/services/pdf_scan_adapter.py`.
+VLM даёт только структуру (CIF с низким confidence); семантику (Excel-поля + routing) делает тот же LLM-extraction слой, gate верифицирует. confidence<1.0 → gate excerpt-first всё равно обязателен (VLM-ячейки не освобождены от дословной проверки).
 
 ## 5. Интеграция в `import_parser.py`
 
@@ -194,8 +190,8 @@ VLM-адаптер возвращает `CIFDocument` с `confidence=0.7` на �
 SUPPORTED_SUFFIXES = {"csv", "tsv", "xlsx", "docx", "pdf"}
 
 def parse_upload(filename, content, ...) -> ParsedUpload:
-    # existing: suffix check, size check, empty check
-    # new: route by suffix
+    # existing: suffix check, size check, empty check (rule-слой НЕ возвращается — это лимиты безопасности FR-004, не извлечение)
+    # route by suffix → structure-only adapter → CIF (ячейки+origin+prose, без header/body)
     if suffix in {"csv", "tsv"}:
         cif = parse_csv_flexible(content, filename)
     elif suffix == "xlsx":
@@ -210,52 +206,63 @@ def parse_upload(filename, content, ...) -> ParsedUpload:
     else:
         raise UploadParseError("UNSUPPORTED_FILE_TYPE", ...)
     
-    rows, columns, issues = resolve_layout(cif)
+    # structured-upload путь (плоский CSV/XLSX от админа): детерминированный, как раньше
+    if cif.source_format in {"csv", "xlsx"} and _is_flat_table(cif):
+        rows, columns, issues = _deterministic_flat_path(cif)   # существующий _ALIASES header-map + _validate_rows; НЕ rule-слой извлечения — маппинг колонок, не семантика
+    else:
+        # unstructured / multi-doc / prose: LLM structured-output extraction
+        llm_rows = llm_extract(cif, context="prose" if has_prose(cif) else "structured")   # Excel-поля + routing (§3.1a) + dual-context
+        rows, columns, issues = apply_post_llm_gates(llm_rows, cif)   # §5 ai-fact-attributes: excerpt-first, value-from-excerpt, kind-whitelist, no-state/no-identity(prose), routing-gate
     return ParsedUpload(columns=columns, rows=rows, row_numbers=..., delimiter=..., content_sha256=..., parser_issues=issues)
 ```
 
-`resolve_layout(cif)` — вызывает Layout Resolver, возвращает `(rows, columns, parser_issues)`. `ParsedUpload` **не меняется** — downstream (`preview_import`, `_validate_rows`) работает как раньше.
+`ParsedUpload` **не меняется** — downstream (`preview_import`, `_validate_rows`) работает как раньше. `resolve_layout` / Layout Resolver **не создаётся** (удалён из плана — §3.2, §6 заменён этим §5).
 
-## 6. Layout Resolver — детальный план
+`_is_flat_table` — структурный признак (один регион, первая строка непустая, нет prose), не семантика/header-match. Детерминированный путь сохраняет 8 integration-тестов и SC-013; LLM-путь — только для unstructured/multi-doc/prose (решение пользователя 2026-12-04).
 
-`app/services/layout_resolver.py`
+## 6. Извлечение и routing (LLM structured-output) — заменяет Layout Resolver
+
+`app/services/llm_extraction.py` + `app/services/extraction_schema.py` + `app/services/extraction_router.py`. Resolver-код (Strategy 1–4, `_has_known_column`, `_extract_synthetic_prose`) **удалён** — правило-слой извлечения убран по решению пользователя; regex-prose Strategy 4 заменён LLM prose-extraction (§3.2). Тело resolver'а не переносится.
 
 ```python
-def resolve_layout(cif: CIFDocument) -> tuple[list[dict[str, str | None]], list[str], list[dict]]:
-    # Strategy 1: Columnar — первая строка каждой таблицы = заголовок
-    for table in cif.tables:
-        if table.header_rows or table.body_rows:
-            header = table.header_rows[0] if table.header_rows else table.body_rows[0]
-            columns = [cell.value or "" for cell in header]
-            if _has_known_column(columns):
-                rows = [_row_to_dict(r, columns) for r in (table.body_rows if table.header_rows else table.body_rows[1:])]
-                return rows, columns, []
-    
-    # Strategy 2: Vertical — free_fields + "label: value" в ячейках
-    fields = {ff.key: ff.value for ff in cif.free_fields}
-    for table in cif.tables:
-        for row in table.body_rows:
-            for cell in row:
-                if cell.value and ":" in cell.value:
-                    key, val = cell.value.split(":", 1)
-                    fields[_normalize_header(key.strip())] = val.strip()
-    if "source_client_id" in fields and "client_name" in fields:
-        return [fields], list(fields.keys()), []
-    
-    # Strategy 3: Block — повторяющийся паттерн
-    # (не в первом шаге)
-    
-    # Strategy 4: Prose pattern extraction — синтетические паттерны MVP
-    # Не AI: regex по известным паттернам DEMO-*, состояний, дат, численности.
-    # Только для data_mode=synthetic. Public-проза не извлекается — остаётся prose.
-    prose_rows = _extract_synthetic_prose(cif.prose)
-    if prose_rows:
-        return prose_rows, list(prose_rows[0].keys()), []
+# extraction_schema.py — единая JSON-schema, dual-context
+SCHEMA_FIELDS = [  # Excel-поля (цель; «поля из примера excel достаточны»)
+    "source_client_id", "inn", "client_name", "region", "segment", "city",
+    "activity_type", "employee_count", "dms_state", "ns_state",
+    "dms_connected_at", "dms_disconnected_at", "ns_connected_at", "ns_disconnected_at",
+    "note", "snapshot_date",
+]
+ROUTING_FIELDS = [  # §3.1a routing metadata — multi-doc/multi-snapshot → таблицы
+    "source_doc_id", "snapshot_date", "target_table", "fact_kind", "origin",
+]
+# dual-context: prose-context исключает dms_state/ns_state/inn/source_client_id из fillable
+# (prose «ДМС подключён» → fact_kind=dms_presence_claim, EvidenceItem; не dms_state)
+PROSE_EXCLUDED = {"dms_state", "ns_state", "inn", "source_client_id", "region", "segment"}
 
-    raise UploadParseError("LAYOUT_NOT_RECOGNIZED", "Could not determine table layout")
+# llm_extraction.py — generic schema-guided structured output (SO/SGR), не библиотека
+def llm_extract(cif: CIFDocument, *, context: str) -> list[dict]:
+    # prompt = system(ROUTING + допустимые fact_kind §4 + «не выдумывать; excerpt дословно из CIF»
+    #            + origin переносится из CIF, не сочиняется)
+    #   + user(CIF-представление документов компании; multi-doc: {company→[doc_ids]}, {doc_id→snapshot_date} от doc_retriever)
+    # model = qwen3:4b (как evaluate-ai), temperature 0, seed, capture model/prompt versions (FR-032)
+    # output = JSON по schema; SO ограничивает форму, НЕ гарантирует excerpt-verbatim → gate §5 верифицирует
+    ...
+
+# extraction_router.py — routing executor, НЕ извлекает
+def route_and_gate(llm_rows, cif) -> (rows, columns, issues):
+    # gate: source_doc_id ∈ cif origin.source (иначе отброшен — не выдуман)
+    # gate: snapshot_date ISO выводим из контекста документа, иначе NULL+information_gap (не предсказание, FR-010)
+    # gate: target_table ∈ {ClientSnapshotProfile, ClientProductState, EvidenceItem, PublicEvidenceItem}
+    # gate: fact_kind whitelist §4 (вне → отброшен; check_dms_presence НЕ kind — gap id, ai-fact §4)
+    # gate (prose): kind ∈ {dms_state,ns_state,inn,source_client_id,region} → отброшен (no-state/no-identity)
+    # gate: excerpt-first exact_excerpt дословно in source по origin; else отброшен + unsupported_claim_count (FR-023/025)
+    # gate: value-from-excerpt детерминированным нормализатором; else NULL (baseline = верификатор, не извлечение)
+    # gate: official_employee_count НЕ level-C (public/ФНС путь, ai-fact §4) — если LLM вернул в prose → отброшен
+    # group by (snapshot_date, source_doc_id) → target_table (ClientSnapshotProfile / ClientProductState / EvidenceItem / PublicEvidenceItem)
+    ...
 ```
 
-`_has_known_column` — ≥1 нормализованный заголовок матчится к `_ALIASES`. Это отсекает таблицы без знакомых колонок (например, пустые или нерелевантные листы).
+Routing делает LLM (семантика «этот документ → компания X → следующий срез → таблица Y»); gate только отбрасывает неконформное. Regex-routing'а нет.
 
 ## 7. Фазы реализации
 
@@ -327,17 +334,17 @@ FR-003 сейчас: «Принимаются XLSX и CSV; CSV MUST быть в 
 FR-004 — не меняется (лимиты 10 МБ / 50k строк применяются на уровне адаптера до CIF).
 
 Edge cases — добавить:
-- «Файл с несколькими листами: система выбирает лист с наибольшим числом распознанных строк; остальные листы — в `warnings` предпросмотра.»
-- «DOCX без таблиц, только prose с label: value — обрабатывается как vertical layout.»
-- «PDF без текстового слоя — блокирующая ошибка `PDF_NO_TEXT_LAYER` до появления VLM-пути.»
+- «Файл с несколькими листами/несколькими таблицами: все регионы попадают в CIF с origin (лист/таблица/row/col); LLM решает, какие регионы дают записи (target_table), gate отбрасывает неконформное. Никакого «выбора листа с наибольшим числом строк» — это rule-слой, убран.»
+- «DOCX без таблиц, только prose (в т.ч. параграфы вида label: value) → CIF prose + free_fields как структура (без mapping'а); извлечение делает LLM prose-extraction, не «vertical layout».»
+- «PDF без текстового слоя — блокирующая ошибка `PDF_NO_TEXT_LAYER` до появления VLM-пути (Фаза 4).»
 
 ## 11. Открытые вопросы (не блокируют Фазу 0–1)
 
 1. **VLM-модель**: `qwen2.5-vl:3b` (3B, влезает в демо-машину) или `llava`? Нужен тест на реальном скане. Не блокирует — CIF готов принять любой.
 2. **`chardet` vs явный fallback**: chardet точнее, но добавляет зависимость. Явный fallback (UTF-8 → CP1251 → CP866) покрывает 95% банковских выгрузок. Решение — Фаза 1.
 3. **Лимит страниц PDF**: 200? 500? Без основания — помечаю как предлагаемое допущение. Решение — Фаза 2.
-4. **Промпт VLM**: фиксированный (схема `_ALIASES`) или динамический (по `detected_columns` из CIF)? Фиксированный проще, динамический точнее. Решение — Фаза 4.
-5. **Несколько таблиц в одном PDF**: resolver выбирает с наибольшим body. Если две таблицы с данными — склеивать или брать первую? Решение — Фаза 2 (после реальных примеров).
+4. **Промпт VLM (Фаза 4)**: VLM даёт только структуру (CIF: ячейки/origin/confidence), не поля по схеме `_ALIASES` — извлечение полей делает тот же LLM structured-output путь (§3.2/§6), не отдельный. Фиксированный промпт структуры vs динамический по detected_columns — решение Фаза 4; CIF готов принять любой.
+5. **Несколько таблиц в одном PDF**: resolver'а нет — LLM получает все регионы как CIF-таблицы с origin, эмитирует записи с target_table; gate отбрасывает неконформное. Две таблицы с данными в одном документе — склеивать записи или брать приоритетную → решение Фаза 2 (после реальных примеров). Пока: все регионы идут в CIF, LLM решает, gate фильтрует.
 
 ## 12. Что НЕ делаем
 
@@ -363,14 +370,18 @@ Edge cases — добавить:
 | Файл | Действие | Фаза |
 |---|---|---|
 | `app/services/cif.py` | создать | 0 |
-| `app/services/format_adapters.py` | создать | 1 |
-| `app/services/layout_resolver.py` | создать | 1 |
-| `app/services/import_parser.py` | изменить (route by suffix) | 1 |
+| `app/services/format_adapters.py` | создать (`parse_csv_flexible`, `parse_xlsx_flexible`, `parse_docx`, `parse_pdf_text` — структура+origin, не извлечение) | 1 |
+| `app/services/import_parser.py` | изменить (route by suffix; structured flat path vs LLM path; `resolve_layout` удалён) | 1 |
+| `app/services/extraction_schema.py` | создать (единая JSON-schema: Excel-поля + routing §3.1a + dual-context PROSE_EXCLUDED) | 1 |
+| `app/services/llm_extraction.py` | создать (generic schema-guided SO, qwen3:4b, temp 0, seed, версии FR-032) | 1 |
+| `app/services/extraction_router.py` | создать (route+gate executor; НЕ извлекает) | 2 |
 | `app/services/import_preview_service.py` | изменить (accept CIF) | 3 |
 | `backend/pyproject.toml` | изменить (deps) | 2 |
 | `tests/unit/test_cif.py` | создать | 0 |
-| `tests/unit/test_format_adapters.py` | создать | 1 |
-| `tests/unit/test_layout_resolver.py` | создать | 1 |
+| `tests/unit/test_format_adapters.py` | создать (структура+origin, не строки) | 1 |
+| `tests/unit/test_extraction_schema.py` | создать (dual-context: prose исключает dms_state/…, routing required) | 1 |
+| `tests/unit/test_llm_extraction.py` | создать (mock LLM → schema-conformance; gates) | 1 |
+| `tests/unit/test_extraction_router.py` | создать (routing 2 docs→2 snapshot_date→tables; gates) | 2 |
 | `tests/integration/test_import_preview_flexible.py` | создать | 3 |
 | `specs/001-dms-coverage-mvp/spec.md` | изменить (FR-003) | после Фазы 3 |
 | `artifacts/preprocessing-formats-plan.md` | этот файл | — |
