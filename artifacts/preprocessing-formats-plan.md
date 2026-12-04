@@ -14,7 +14,8 @@
 Бизнес-аналитик реально приносит:
 - **PDF** — текстовые выгрузки и сканы (отчёты, справки, выгрузки из учётных систем)
 - **Excel произвольного оформления** — merged-заголовки, multi-row header, поля вразброс (label в B2, value в C2), вертикальные layout, блоки «клиент на N строк», таблицы не с A1, несколько листов
-- **DOCX** — таблицы Word + поля в прозе («Клиент: ООО Ромашка»)
+- **DOCX** — таблицы Word + поля в прозе («Клиент: ООО Ромашка») + свободный текст без структуры («Клиент DEMO-001, ДМС подключён с 10.01.2024, численность 125»)
+- **PDF** — то же самое: таблицы, label:value, и неструктурированная проза
 - **CSV в CP1251** — банковские выгрузки, не UTF-8
 - **TSV** — tab-separated, не распознаётся
 
@@ -86,13 +87,16 @@ class CIFDocument:
 
 ### 3.2 Слой 2 — Layout Resolver (CIF → canonical rows)
 
-`app/services/layout_resolver.py`. Не знает о форматах, только о CIF и `_ALIASES`. Три стратегии, по очереди:
+`app/services/layout_resolver.py`. Не знает о форматах, только о CIF и `_ALIASES`. Четыре стратегии, по очереди:
 
 1. **Columnar** (текущее поведение) — первая строка `body_rows` каждой таблицы = заголовок, остальные = записи. Матчинг заголовка через существующий `_normalize_header` + `_ALIASES`.
-2. **Vertical / label-value** — сканирует `free_fields` + все ячейки таблиц на паттерн «Метка: значение». Матчит ключ к `_ALIASES`. Если найдены `source_client_id` и `client_name` — строит одну строку. Покрывает Excel с полями вразброс и DOCX-прозу.
+2. **Vertical / label-value** — сканирует `free_fields` + все ячейки таблиц на паттерн «Метка: значение». Матчит ключ к `_ALIASES`. Если найдены `source_client_id` и `client_name` — строит одну строку. Покрывает Excel с полями вразброс и DOCX label:value.
 3. **Block** — детектит повторяющийся паттерн из N строк (например, 6 строк на клиента). Группирует в блоки, каждый блок → одна запись. Для PDF-таблиц без заголовка и вертикальных Excel-блоков.
+4. **Prose pattern extraction** (новый) — сканирует `prose` на известные **синтетические паттерны** MVP. Не NLP, не AI — regex по точным паттернам синтетического формата: `DEMO-\d{3}` → `source_client_id`, «подключён»/«есть» → `present`, «отключен» → `disconnected`, «не обнаружен» → `absent`, «неизвестно» → `unknown`, ISO-даты и «с \d{2}\.\d{2}\.\d{4}» → даты, «численность — \d+» → `employee_count`. Только для `data_mode=synthetic`. Для public/prose — не применяется (см. §12).
 
-Resolver возвращает `list[dict[str, str | None]]` — те же ключи, что `_ALIASES`. Дальше — существующий `_validate_rows` без изменений.
+Стратегии 1–3 возвращают `list[dict[str, str | None]]` — те же ключи, что `_ALIASES`. Стратегия 4 возвращает тот же формат, но с `warnings` о непокрытом тексте (что не распознано — не выбрасывается, а помечается). Дальше — существующий `_validate_rows` без изменений.
+
+**Граница AI**: стратегия 4 покрывает уровень B (синтетическая проза, известные паттерны). Уровень C (свободная проза реального аналитика — «вроде бы подключала, но точно не помню») — это US-008 AI-эксперимент, не предобработка. CIF спроектирован так, что AI-извлечённые факты (с `evidence_kind`, `exact_excerpt`, `source_observation_id`) ложатся в тот же resolver как `CIFTable`/`CIFFreeField` — но это отдельная фаза, не блокирующая 0–3.
 
 ### 3.3 Слой 3 — Валидация (без изменений)
 
@@ -133,8 +137,9 @@ Resolver возвращает `list[dict[str, str | None]]` — те же клю
 **Логика**:
 1. `document.tables` → каждая таблица → `CIFTable` (header = первая строка, body = остальные).
 2. `document.paragraphs` → для каждого параграфа: regex `^(.+?):\s+(.+)$` → `CIFFreeField(key, value)`. Ключ матчится к `_ALIASES` через `_normalize_header`.
-3. Параграфы без «:» → `prose`.
-4. `document.inline_shapes` / изображения → `warnings` (не обрабатываем в первом шаге).
+3. Параграфы без «:» → `prose` (не выбрасывается — Strategy 4 разберёт синтетические паттерны).
+4. Параграфы с «label: value» → `free_fields` (Strategy 2).
+5. `document.inline_shapes` / изображения → `warnings` (не обрабатываем в первом шаге; для DOCX-сканов — тот же путь, что PDF-scan, вне Фазы 0–3).
 
 **Файл**: `app/services/format_adapters.py` — `parse_docx(content: bytes) -> CIFDocument`.
 
@@ -226,6 +231,13 @@ def resolve_layout(cif: CIFDocument) -> tuple[list[dict[str, str | None]], list[
     # Strategy 3: Block — повторяющийся паттерн
     # (не в первом шаге)
     
+    # Strategy 4: Prose pattern extraction — синтетические паттерны MVP
+    # Не AI: regex по известным паттернам DEMO-*, состояний, дат, численности.
+    # Только для data_mode=synthetic. Public-проза не извлекается — остаётся prose.
+    prose_rows = _extract_synthetic_prose(cif.prose)
+    if prose_rows:
+        return prose_rows, list(prose_rows[0].keys()), []
+
     raise UploadParseError("LAYOUT_NOT_RECOGNIZED", "Could not determine table layout")
 ```
 
@@ -237,12 +249,13 @@ def resolve_layout(cif: CIFDocument) -> tuple[list[dict[str, str | None]], list[
 - `app/services/cif.py` — dataclasses + сериализация
 - Тест: `tests/unit/test_cif.py` — создание, равенство, сериализация
 
-### Фаза 1 — xlsx_flexible + csv_flexible (1 файл, ~200 строк)
+### Фаза 1 — xlsx_flexible + csv_flexible + prose extraction (1 файл, ~250 строк)
 - `app/services/format_adapters.py` — `parse_xlsx_flexible`, `parse_csv_flexible`
-- `app/services/layout_resolver.py` — columnar + vertical
+- `app/services/layout_resolver.py` — columnar + vertical + **prose pattern extraction (Strategy 4)**
 - Интеграция в `parse_upload` — route by suffix
 - Тесты: `tests/unit/test_format_adapters.py`, `tests/unit/test_layout_resolver.py`
 - Существующие `tests/integration/test_import_preview.py` — **должны пройти без изменений**
+- Prose-тест: DOCX с «Клиент DEMO-001, ДМС подключён с 10.01.2024» → 1 строка в preview. DOCX с «вроде бы подключала» → `warnings`, не строка.
 
 ### Фаза 2 — docx + pdf_text (1 файл, ~150 строк)
 - `parse_docx`, `parse_pdf_text` в `format_adapters.py`
@@ -321,6 +334,7 @@ Edge cases — добавить:
 - Не добавляем XLS/XLSM — FR-003.
 - Не добавляем ODS/Parquet/HTML/RTF — вне scope «чем пользуется аналитик».
 - VLM-scan — не в первом шаге, интерфейс готов.
+- **Не извлекаем факты из свободной прозы реального аналитика (уровень C) в предобработке.** Это US-008 AI-эксперимент. Предобработка покрывает только уровень B — синтетические паттерны (Strategy 4). Проза, не матчнувшаяся к паттернам, остаётся в `warnings` предпросмотра как «нераспознанный текст», не выбрасывается.
 - Не меняем `ImportPreview` / `ImportReport` persistence.
 
 ## 13. Критерий завершения фаз
