@@ -73,7 +73,7 @@ Routing делает LLM (семантика: «этот документ про
 | `dms_state` / `ns_state` | FR-010/FR-014: состояние — из подтверждённого подключения, не из утверждения в прозе. «ДМС подключён» в заметке — это **факт-клейм** (`dms_presence_claim`), а не `dms_state=present`. Иначе обход gate FR-013 | card service агрегирует verified `EvidenceItem` → state. ИИ-extract даёт `fact_kind=dms_presence_claim`, не `dms_state` |
 | `card_status` (consider/caution/insufficient_data) | FR-014: статус соответствует подтверждённым сведениям, вычисляется. ИИ, назначающий `consider`, = предсказание пригодности — прямо запрещено FR-014/FR-015 | `card_service` из verified фактов + конфликтов + пробелов |
 | `joint_count`, `low_n`, `is_suppressed` | FR-018: агрегат по известным состояниям | `bundle_analysis_service` |
-| `information_gaps` | Пробел = отсутствие сведения, не «факт со значением NULL». ИИ не должен «закрывать» пробел выдуманным значением | card service из отсутствующих expected fact_kind'ов |
+| `information_gaps` | Пробел = отсутствие сведения, не «факт со значением NULL». ИИ не должен «закрывать» пробел выдуманным значением | card service из отсутствующих expected fact_kind'ов. `check_dms_presence` — gap-идентификатор (§4 не-в-словаре): отсутствие `dms_presence_claim` → этот gap, не fact |
 
 ### 3.4 Не извлекать (вне словаря заметок — структурные поля среза)
 
@@ -91,10 +91,9 @@ Routing делает LLM (семантика: «этот документ про
 
 | fact_kind | Откуда известно, что нужен | Пример excerpt | Нормализация value |
 |---|---|---|---|
-| `employee_count` | Эксперимент `cases.jsonl` (7 кейсов, baseline 6/7); seed card A/B/C | «численность — 125 сотрудников», «девятнадцать человек» | int из excerpt |
-| `official_employee_count` | seed card A `information_gaps: ["official_employee_count"]` — пробел, который мог бы закрыться фактом из официального источника | «по данным ФНС численность 120» | int |
-| `other_insurer_dms` | seed card A `information_gaps: ["other_insurer_dms"]` — конкурентный ДМС | «ДМС оформлен в АльфаСтраховании» | string (название страховщика) |
-| `check_dms_presence` | seed card B `information_gaps: ["check_dms_presence"]` — «нужно проверить» | «необходимо уточнить наличие ДМС» | enum: `needs_verification` (не значение состояния!) |
+| `employee_count` | Эксперимент `cases.jsonl` (7 кейсов, baseline 6/7); seed card A/B/C | «численность — 125 сотрудников», «девятнадцать человек» | int из excerpt (level-C синтетическая заметка) |
+| `official_employee_count` | seed card A `information_gaps: ["official_employee_count"]` — «официальная» = official source | «по данным ФНС численность 120» | **НЕ level-C LLM-словарь.** FR-034/035: официальная численность = публичный факт ФНС (численность/доходы/МСП), ручной сбор, путь `public_seed_loader` → `PublicEvidenceItem` (level A structured XML/JSON). FR-013: численность — только при подтверждённом источнике; источник для official = ФНС, не prose. В level-C словаре остаётся `employee_count` (синтетическая заметка); `official_employee_count` извлекается детерминированным public-путём, не LLM. |
+| `other_insurer_dms` | seed card A `information_gaps: ["other_insurer_dms"]` — конкурентный ДМС | «ДМС оформлен в АльфаСтраховании» | string из excerpt (gate value-from-excerpt), **canonicalized against maintained insurer registry**: registry append-only, LLM-discovered; новое валидное название → append; повторное → resolve к существующей записи (dedupe). НЕ enum upfront, НЕ свободный текст в БД. Registry — normalizer-таблица, не LLM-вывод. |
 | `dms_presence_claim` | prose «ДМС подключён с 10.01.2024» — утверждение, не состояние | «ДМС подключён с 10.01.2024» | `present` (как клейм, не как `dms_state`) |
 | `ns_presence_claim` | аналогично для НС (только парный анализ) | «НС действует» | `present` |
 
@@ -103,6 +102,7 @@ Routing делает LLM (семантика: «этот документ про
 | Что | Почему опущено |
 |---|---|
 | `dms_state` / `ns_state` как fact_kind | Это вычисляемый слой (§3.3). Если ИИ вернёт `kind: dms_state` — отбрасываем, не маппим. Правильный вывод — `dms_presence_claim`. |
+| `check_dms_presence` как fact_kind | **НЕ fact_kind — gap-идентификатор.** FR-010 (отсутствие записи = unknown/gap, не подтверждённое отсутствие) + FR-013 (карточка «пробелы и вопросы для проверки») + seed card B (`information_gaps: ["check_dms_presence"]`, не `expected_facts`). Отсутствие `dms_presence_claim` в прозе → `information_gap = check_dms_presence`, не извлекаемый факт. LLM, эмитирующий `check_dms_presence` как факт, закрывает пробел, который FR-010 требует оставить gap'ом → gate §5-6 отбрасывает. В whitelist словаря не входит. |
 | `inn`, `client_name` как fact_kind | Идентичность (§3.2). Regex-слой. |
 | `region`, `segment`, `activity_type` | Профиль (§3.4). Не факт из заметки. |
 | Любой kind вне таблицы §4 | FR-023: unsupported claims = 0. Неизвестный kind = unsupported claim → отбрасывается на выходе ИИ, не проходит в `EvidenceItem`. Лучше потерять факт (полнота -1), чем вставить неподтверждённый (нарушение FR-023). |
@@ -116,7 +116,7 @@ Routing делает LLM (семантика: «этот документ про
 3. **Kind-whitelist.** Только §4-словарь. Вне словаря → отброшено, warning.
 4. **No-state, no-identity (prose-context).** LLM-вывод с `kind ∈ {dms_state, ns_state, inn, source_client_id, region, …}` в prose-пути → отброшено, warning. (В structured-upload пути `dms_state` — легитимная входная колонка Excel — dual-context §3.1a: схема одна, контекст решает, какие поля fillable.) FR-013/FR-014.
 5. **Link не назначается LLM.** `link_status`/`link_basis` — детерминированный слой поверх excerpt (ИНН в excerpt → verified). LLM их не заполняет.
-6. **Пробелы не закрываются выдумкой.** expected `fact_kind` не найден в прозе → `information_gap` (виден в карточке), не NULL-value факт. FR-010: отсутствие = gap, не ноль.
+6. **Пробелы не закрываются выдумкой.** expected `fact_kind` не найден в прозе → `information_gap` (виден в карточке), не NULL-value факт. FR-010: отсутствие = gap, не ноль. Конкретно: отсутствие `dms_presence_claim` → gap `check_dms_presence` (§4 не-в-словаре); LLM не эмитирует `check_dms_presence` как факт — иначе закрывает пробел, который FR-010 требует оставить gap'ом.
 7. **Routing-gate (новое, §3.1a).** `source_doc_id` должен матчиться к CIF `origin.source` переданного документа (не выдуман); `snapshot_date` — ISO, выводим из контекста документа, иначе NULL+gap (не предсказание); `target_table` — enum-whitelist, иначе отброшен. `origin` копируется из CIF, gate сверяет.
 
 ## 6. Что «опустить» означает практически
@@ -128,7 +128,7 @@ Routing делает LLM (семантика: «этот документ про
 - **Профиль** → snapshot profile (уже есть). Не трогаем.
 - **Пробелы** → `information_gaps` (уже есть в seed expected_cases). ИИ их не «заполняет», а максимум *обнаруживает* как «факт не найден» (что уже делает baseline через пустой список).
 
-Единственное, что ИИ добавляет к существующему: **числительные/имплицированные значения в `employee_count` и новые fact_kind'ы (`official_employee_count`, `other_insurer_dms`, `check_dms_presence`, `*_presence_claim`) из свободной прозы.** Всё остальное — существующие слои.
+Единственное, что ИИ добавляет к существующему: **числительные/имплицированные значения в `employee_count` и новые fact_kind'ы (`other_insurer_dms`, `dms_presence_claim`/`ns_presence_claim`) из свободной прозы.** `official_employee_count` — НЕ level-C (детерминированный public/ФНС путь, §4). `check_dms_presence` — НЕ fact_kind (gap-идентификатор, §4 не-в-словаре). Всё остальное — существующие слои.
 
 ## 7. Границы эксперимента (из protocol.md — не расширяем без заказчика)
 
@@ -138,24 +138,30 @@ Routing делает LLM (семантика: «этот документ про
 
 ## 8. Открытые вопросы (для фазы архитектуры, не блокируют карту)
 
-1. **`official_employee_count` ищется в тех же note, что и `employee_count`, или в отдельном «официальном» источнике?** В seed card A это gap — значит, ожидается отдельный источник (ФНС), не prose. Если так — это не уровень C, а уровень A (structured XML/JSON из ФНС). Решение меняет словарь: `official_employee_count` может выпасть из ИИ-scope.
-2. **`other_insurer_dms` — string или enum?** Названия страховщиков в свободной прозе — открытое множество. String = риск галлюцинации названия. Enum = фиксированный список (нужен источник списка). Решение — фаза архитектуры.
-3. **`check_dms_presence` — это факт или отсутствие факта?** В seed это `information_gap`, не `expected_fact`. Если ИИ «извлекает» его как факт — не закрывает ли он пробел, который должен остаться пробелом? FR-010: отсутствие = gap, не значение. Возможно, `check_dms_presence` вообще не должен быть fact_kind — это сигнал «факт не найден», не извлекаемый атрибут. **Самый спорный пункт словаря.**
-4. **`dms_presence_claim` vs `dms_state`:** подтвердить, что клейм — отдельный kind, а не состояние. Архитектура обязана хранить клейм и состояние раздельно (FR-013/FR-014). Не блокирует карту, но архитектура без этого разделения нарушает FR.
-5. **Value-from-excerpt для не-числовых kinds:** для `other_insurer_dms` value = название из excerpt. Правило «value выводится из excerpt» — как проверить дословно? Название в excerpt может быть с кавычками/сокращением. Нужен нормализатор, не ИИ. Фаза архитектуры.
+Решённые (2026-12-04, spec-grounded — не противоречат изначальным спецификациям):
+
+1. **`official_employee_count`** — РЕШЕНО: **не level-C.** FR-034/035 (официальная численность = публичный факт ФНС, ручной сбор, `public_seed_loader` → `PublicEvidenceItem`) + FR-013 (численность только при подтверждённом источнике; источник для official = ФНС, не prose) + seed card A gap. → детерминированный public/ФНС путь (уровень A, существующий `public_seed_loader`), выпадает из LLM level-C словаря. В level-C остаётся `employee_count` (синтетическая заметка). Не противоречит FR-002/034 (режимы synthetic/public раздельны — official-численность идёт public-путём, не смешивается).
+2. **`other_insurer_dms` — string + maintained registry (решение пользователя).** LLM извлекает название из excerpt (gate value-from-excerpt → дословно в источнике, не выдумано); canonicalizer сверяет с append-only registry (LLM-discovered); новое валидное → append; повторное → resolve к существующей записи (dedupe/canonicalize). Не enum upfront (нет источника списка), не свободный текст в БД (registry — normalizer-таблица, не LLM-вывод). FR-023 не нарушается: value выводится из excerpt, не фабрикуется.
+3. **`check_dms_presence` — РЕШЕНО: не fact_kind, gap-идентификатор.** FR-010 (отсутствие записи = unknown/gap, не подтверждённое отсутствие) + FR-013 (карточка «пробелы и вопросы для проверки») + seed card B `information_gaps: ["check_dms_presence"]` (не `expected_facts`) + FR-025 gate §5-6. LLM не эмитирует его как факт; отсутствие `dms_presence_claim` в прозе → `information_gap = check_dms_presence`. Не противоречит FR-010/013/025.
+
+Открытые (блокируют архитектуру, не карту):
+
+4. **`dms_presence_claim` vs `dms_state`:** подтвердить, что клейм — отдельный kind, а не состояние. Архитектура обязана хранить клейм и состояние раздельно (FR-013/FR-014). Не блокирует карту.
+5. **Value-from-excerpt для не-числовых kinds:** для `other_insurer_dms` value = название из excerpt. Как проверить дословно, если название в excerpt с кавычками/сокращением → нормализатор к registry (решение п.2 частично закрывает: canonicalizer сопоставляет excerpt-name → registry entry; точное вхождение excerpt в source всё равно gate'ится дословно, canonicalize — только после gate). Фаза архитектуры.
 
 ## 9. Файлы
 
 | Файл | Действие |
 |---|---|
 | `artifacts/ai-fact-extraction-attributes.md` | этот файл |
-| `artifacts/preprocessing-formats-plan.md` | §3.2 Strategy 4 ссылается на этот словарь (kind-whitelist = §4) |
+| `artifacts/preprocessing-formats-plan.md` | §3.2 LLM-extraction + §3.1a routing schema ссылаются на этот словарь (kind-whitelist = §4; routing whitelist = §3.1a). Strategy 4 удалён (LLM заменил regex-prose). |
 | `ai_experiments/datasets/v1/cases.jsonl` | не трогаем (v1 = employee_count only) |
 | `ai_experiments/protocol.md` | не трогаем; расширение словаря → v2 dataset + protocol amendment, отдельный шаг |
 
 ## 10. Критерий готовности карты (для перехода к архитектуре)
 
 - Каждый атрибут из data-model.md отнесён ровно к одной из четырёх колонок (извлекать / детерминированный / вычисляемый / вне словаря) — нет некатегоризированных.
-- §4-словарь покрывает все `expected_facts` + `information_gaps` из `seed.json` expected_cases (A, B, C, G) — нет «висячих» gaps без kind.
+- §4-словарь покрывает все `expected_facts` + `information_gaps` из `seed.json` expected_cases (A, B, C, G) — нет «висячих» gaps без kind. `check_dms_presence` покрыт как gap-идентификатор (§4 не-в-словаре), `official_employee_count` — как public/ФНС путь (вне level-C словаря).
+- §8 Q1/Q2/Q3 закрыты spec-grounded решениями (не противоречат FR-002/010/013/014/023/025/034/035); Q4/Q5 открыты для архитектуры.
 - Пункты §5 (gates) сформулированы как инварианты, не как пожелания — архитектура обязана их реализовать, не «учесть».
 - §8.3 (`check_dms_presence` — факт или gap) — решение зафиксировано до архитектуры, т.к. меняет словарь.
