@@ -29,6 +29,8 @@ Regex-baseline (`employee-count-rules-v1`) не извлекает числит�
 
 Следствие для карты: атрибуты «состояния» и «идентичности» в колонке «извлекать» **не появляются вообще**. Они либо детерминированные, либо вычисляемые. ИИ-словарь = только fact-атрибуты.
 
+**Метод (по решению пользователя, 2026-12-04): rule-слой извлечения убран.** Никакого regex-извлечения фактов, header-matching'а как механизма, multi-strategy resolver'а. Извлечение = LLM со structured-output (SO/SGR): JSON-schema = Excel-поля (достаточны как цель, §3.1) + routing-metapola (§3.1a: `source_doc_id`, `snapshot_date`, `target_table`, `origin`) + dual-context (structured vs prose → какие поля схемы fillable; prose исключает `dms_state`/`ns_state`/`inn`/`source_client_id`). Multi-doc/multi-snapshot routing делает LLM (семантика «этот документ → компания X → следующий срез → таблица Y»), gate верифицирует неконформное. RAG/agent (Фаза 4) отбирает `{company → [doc_ids]}`, `{doc_id → snapshot_date}` — LLM получает отобранные документы, не весь корпус. **Baseline `employee-count-rules-v1` не удаляется** — это yardstick FR-023 (protocol.md), не production rule-слой. «Drop rules» = из production-извлечения, не из эксперимента.
+
 ## 3. Полная карта атрибутов
 
 ### 3.1 Извлекать (ИИ, уровень C)
@@ -40,6 +42,20 @@ Regex-baseline (`employee-count-rules-v1`) не извлекает числит�
 | `fact_value` | нормализованное | `19` из «девятнадцать»; `present` из «ДМС подключён с…» | Числительные→цифры, «подключён/есть/отключен»→enum. Regex не умеет «девятнадцать» | Должно быть выводимо из `exact_excerpt` тем же правилом, что baseline (иначе unsupported claim = нарушение FR-023). Если из excerpt нельзя вывести значение детерминированно — kind остаётся, value = NULL, не галлюцинируется |
 | `as_of_date` | date | «на конец 2025», «в прошлом году», «с 10.01.2024» | Относительные/имплицированные даты. ISO-даты — regex | При невозможности — NULL, не «сегодня». NULL-date факт допустим (FR-013 показывает дату факта «если известна») |
 | `locator` | string | «case synthetic-note-006», «строка 4, символ 32» | Для одно- note контекста — `case_id` (детерминировано). Для multi-doc — page/offset | В MVP одно-note → `case_id`. Не атрибут извлечения, а контекст. Помечено «ИИ» только для multi-doc будущего |
+
+### 3.1a Routing metadata (обязательно в LLM-выводе — «оба документа → следующий срез → конкретные таблицы»)
+
+Не поля факта, а поля записи. LLM эмитирует их вместе с record fields (§3.1); gate верифицирует (не regex, не header-match — rule-extraction убран по решению пользователя). Без них «часть фактов в этом документе, часть в том, оба → следующий срез → конкретные таблицы» невыразимо.
+
+| Поле | Тип | Значение | Gate (post-LLM, верификация, не извлечение) |
+|---|---|---|---|
+| `source_doc_id` | string | Идентификатор документа-источника — из CIF `origin.source`, не свободный текст | Должен матчиться к `origin.source` одного из переданных документов; иначе отброшен (не выдуман) |
+| `snapshot_date` | date | К какому срезу относится запись/факт — «следующий срез» из **контекста документа**, не «сегодня» | ISO-date, выводимая из контекста документа; если не выводится → NULL + `information_gap`, не предсказание. FR-010: отсутствие = gap. (В structured-upload пути `snapshot_date` — детерминированное поле файла, не routing — см. §3.4.) |
+| `target_table` | enum | `ClientSnapshotProfile` \| `ClientProductState` \| `EvidenceItem` \| `PublicEvidenceItem` | whitelist; вне enum → отброшен. Определяет, в какую таблицу executor кладёт запись (FR-013: факт без verified-привязки → только в EvidenceItem/PublicEvidenceItem, не в Profile-слой) |
+| `fact_kind` (для EvidenceItem-строк) | enum §4 | см. §4 | whitelist §4 |
+| `origin` | string | row/col/bbox из CIF (не LLM-сочинённый) | копируется из CIF, gate сверяет с CIF. Без origin FR-004 «ошибка с полем и строкой» невыполним |
+
+Routing делает LLM (семантика: «этот документ про компанию X, этот факт — следующий срез, эта запись — в ClientProductState»). Gate только отбрасывает неконформное. Это единственное место, где «drop rule layer» применяется к routing'у — regex-routing'а нет.
 
 ### 3.2 Не извлекать (детерминированный слой — НЕ ИИ)
 
@@ -65,7 +81,7 @@ Regex-baseline (`employee-count-rules-v1`) не извлекает числит�
 |---|---|
 | `client_name`, `region`, `segment`, `city`, `activity_type`, `is_holding`, `is_active` | Поля профиля из snapshot, не из заметок. В прозе уровня C встречаются как контекст («клиент из Уральского региона»), но не как факт для карточки. FR-013: «данные о деятельности… используются только при наличии подтверждённого источника» — а источник для профиля = snapshot, не заметка. |
 | `bank_product_context` | Контекст отображения, не факт. Не извлекается из заметок в MVP. |
-| `snapshot_date` | Из файла/среза, не из прозы. |
+| `snapshot_date` | Из файла/среза — в **structured-upload** пути (детерминированное поле файла, не извлекается). В **prose/multi-doc** пути становится routing-метаполем `snapshot_date` (§3.1a): LLM эмитирует для группировки по срезу, gate верифицирует «выводимо из контекста документа, иначе NULL+gap». Не «предсказание даты». |
 | `observed_at` | Системное время получения, не текст заметки. |
 | `package_id`, `generator_version`, `seed` | Воспроизводимость пакета, не содержание заметки. |
 
@@ -91,16 +107,17 @@ Regex-baseline (`employee-count-rules-v1`) не извлекает числит�
 | `region`, `segment`, `activity_type` | Профиль (§3.4). Не факт из заметки. |
 | Любой kind вне таблицы §4 | FR-023: unsupported claims = 0. Неизвестный kind = unsupported claim → отбрасывается на выходе ИИ, не проходит в `EvidenceItem`. Лучше потерять факт (полнота -1), чем вставить неподтверждённый (нарушение FR-023). |
 
-## 5. Жёсткий gate на выходе ИИ (до попадания в CIF/EvidenceItem)
+## 5. Жёсткий gate на выходе ИИ (post-LLM, до CIF/EvidenceItem) — единственный retained rule-слой
 
-Не архитектура (она позже), а инварианты, которые карта диктует и которые архитектура обязана реализовать:
+Не архитектура (она позже), а инварианты, которые карта диктует и которые архитектура обязана реализовать. Это **не rule-слой извлечения** (regex/header-match убран по решению пользователя) — это post-LLM верификация, мандат FR-023/FR-025. Без неё LLM по умолчанию даёт unsupported claims > 0. Gate не извлекает; он отбрасывает неконформный LLM-вывод.
 
-1. **Excerpt-first.** ИИ возвращает `exact_excerpt` → система проверяет `excerpt in source_note` дословно. Нет дословного вхождения → факт отброшен, `unsupported_claim_count += 1`. Никакого «улучшения» excerpt'а.
-2. **Value-from-excerpt.** `fact_value` вычисляется из `exact_excerpt` тем же правилом, что baseline (для `employee_count` — `_PATTERNS`-эквивалент). Если baseline-правило не выводит value из excerpt → `value = NULL`, kind сохраняется. ИИ не «нормализует» свободно.
+1. **Excerpt-first.** LLM возвращает `exact_excerpt` + `origin` (из CIF, gate сверяет) → система проверяет `excerpt in source_note` дословно по origin. Нет дословного вхождения → факт отброшен, `unsupported_claim_count += 1`. Никакого «улучшения» excerpt'а.
+2. **Value-from-excerpt.** `fact_value` должно быть выводимо из `exact_excerpt` детерминированным нормализатором (для `employee_count` — baseline `_PATTERNS` как *верификатор*, не как извлечение; baseline остаётся yardstick'ом FR-023). Если нормализатор не выводит value из excerpt → `value = NULL`, kind сохраняется. LLM не «нормализует» свободно. (Baseline `employee-count-rules-v1` не удаляется — это измерительная линейка, не production rule-слой.)
 3. **Kind-whitelist.** Только §4-словарь. Вне словаря → отброшено, warning.
-4. **No-state, no-identity.** ИИ-вывод с `kind ∈ {dms_state, ns_state, inn, source_client_id, region, …}` → отброшено, warning. Это не «мелкая неточность», это нарушение FR-013/FR-014.
-5. **Link не назначается ИИ.** `link_status`/`link_basis` — детерминированный слой поверх excerpt (ИНН в excerpt → verified). ИИ их не заполняет.
-6. **Пробелы не закрываются выдумкой.** Если expected `fact_kind` не найден в прозе — это `information_gap` (виден в карточке), не NULL-value факт. FR-010: отсутствие записи = unknown/gap, не ноль.
+4. **No-state, no-identity (prose-context).** LLM-вывод с `kind ∈ {dms_state, ns_state, inn, source_client_id, region, …}` в prose-пути → отброшено, warning. (В structured-upload пути `dms_state` — легитимная входная колонка Excel — dual-context §3.1a: схема одна, контекст решает, какие поля fillable.) FR-013/FR-014.
+5. **Link не назначается LLM.** `link_status`/`link_basis` — детерминированный слой поверх excerpt (ИНН в excerpt → verified). LLM их не заполняет.
+6. **Пробелы не закрываются выдумкой.** expected `fact_kind` не найден в прозе → `information_gap` (виден в карточке), не NULL-value факт. FR-010: отсутствие = gap, не ноль.
+7. **Routing-gate (новое, §3.1a).** `source_doc_id` должен матчиться к CIF `origin.source` переданного документа (не выдуман); `snapshot_date` — ISO, выводим из контекста документа, иначе NULL+gap (не предсказание); `target_table` — enum-whitelist, иначе отброшен. `origin` копируется из CIF, gate сверяет.
 
 ## 6. Что «опустить» означает практически
 

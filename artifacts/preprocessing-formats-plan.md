@@ -39,12 +39,16 @@ PDF-скан — отдельный путь: VLM получает изобра�
 ## 3. Архитектура: трёхслойный pipeline
 
 ```
-upload (bytes) ──► Adapter (на формат) ──► CIF ──► Layout Resolver ──► canonical rows ──► _validate_rows ──► ImportPreview
+upload (bytes) ──► Adapter (формат → CIF, структура с origin) ──► [RAG/agent: {company → [doc_ids]}, {doc_id → snapshot_date}] ──► LLM structured-output extraction (schema: Excel-поля + routing + dual-context) ──► post-LLM gates (FR-025) ──► extraction_router (snapshot_date+source_doc_id → таблицы) ──► _validate_rows (без изменений) ──► ImportPreview
 ```
 
-### 3.1 Слой 1 — Adapter (формат → CIF)
+Layout Resolver удалён из плана. Его работу делает LLM (семантическое извлечение + routing), не regex/header-matching. Детерминированная часть — не «resolver-слой», а post-LLM gates (FR-023/025) + `_validate_rows` (существующий).
 
-Каждый адаптер — чистая функция `bytes → CIFDocument`. Не знает о схеме, только о структуре своего формата. Выдаёт **CIF** — нормализованное промежуточное представление.
+### 3.1 Слой 1 — Adapter (формат → CIF, структура для LLM-входа)
+
+Каждый адаптер — чистая функция `bytes → CIFDocument`. Не знает о схеме **и не знает о Excel-полях** — только о структуре своего формата: таблицы (ячейки с row/col/bbox), merged-регионы, prose, free_fields (label:value — как структура, не как извлечение). CIF — **входное представление для LLM** (тот же CIF идёт в VLM-путь Фазы 4 без изменений схемы), не для resolver'а (resolver'а нет).
+
+**Почему CIF остаётся при отказе от rule-слоя**: LLM не должен получать сырые bytes (нет origin → gate excerpt-first невыполним, FR-004 «ошибка с полем и строкой» невыполним). Адаптеры дают LLM ячейки+origin+prose; LLM отдаёт schema-conform JSON с `exact_excerpt` + `origin`; gate проверяет `excerpt in source` по origin. Без CIF-origin gate не верифицируем — это не rule-слой, это provenance-контракт для FR-025.
 
 Новый файл: `app/services/cif.py`
 
@@ -85,18 +89,28 @@ class CIFDocument:
     source_filename: str
 ```
 
-### 3.2 Слой 2 — Layout Resolver (CIF → canonical rows)
+### 3.2 Слой 2 — LLM structured-output извлечение + routing (правило-слой убран)
 
-`app/services/layout_resolver.py`. Не знает о форматах, только о CIF и `_ALIASES`. Четыре стратегии, по очереди:
+`app/services/llm_extraction.py` (новое) + `app/services/extraction_schema.py` (новое). Multi-strategy resolver (columnar / vertical / block / prose-regex) **удалён** — заменён одним путём: LLM со structured-output (SO/SGR) извлекает поля прямо в схему Excel-полей + routing-метаданные. Никакого regex-извлечения, никакого header-matching как механизма извлечения.
 
-1. **Columnar** (текущее поведение) — первая строка `body_rows` каждой таблицы = заголовок, остальные = записи. Матчинг заголовка через существующий `_normalize_header` + `_ALIASES`.
-2. **Vertical / label-value** — сканирует `free_fields` + все ячейки таблиц на паттерн «Метка: значение». Матчит ключ к `_ALIASES`. Если найдены `source_client_id` и `client_name` — строит одну строку. Покрывает Excel с полями вразброс и DOCX label:value.
-3. **Block** — детектит повторяющийся паттерн из N строк (например, 6 строк на клиента). Группирует в блоки, каждый блок → одна запись. Для PDF-таблиц без заголовка и вертикальных Excel-блоков.
-4. **Prose pattern extraction** (новый) — сканирует `prose` на известные **синтетические паттерны** MVP. Не NLP, не AI — regex по точным паттернам синтетического формата: `DEMO-\d{3}` → `source_client_id`, «подключён»/«есть» → `present`, «отключен» → `disconnected`, «не обнаружен» → `absent`, «неизвестно» → `unknown`, ISO-даты и «с \d{2}\.\d{2}\.\d{4}» → даты, «численность — \d+» → `employee_count`. Только для `data_mode=synthetic`. Для public/prose — не применяется (см. §12).
+**Выходная схема (JSON-schema, constrained)** — два блока:
 
-Стратегии 1–3 возвращают `list[dict[str, str | None]]` — те же ключи, что `_ALIASES`. Стратегия 4 возвращает тот же формат, но с `warnings` о непокрытом тексте (что не распознано — не выбрасывается, а помечается). Дальше — существующий `_validate_rows` без изменений.
+1. **Record fields** = поля примера Excel (достаточны как цель): `source_client_id`, `inn`, `client_name`, `region`, `segment`, `city`, `activity_type`, `employee_count`, `dms_state`, `ns_state`, `dms_connected_at`, `dms_disconnected_at`, `ns_connected_at`, `ns_disconnected_at`, `note`, `snapshot_date`.
+2. **Routing metadata** (обязательна — это «оба документа → следующий срез → конкретные таблицы»): `source_doc_id` (идентификатор документа-источника), `snapshot_date` (к какому срезу относится факт/запись — явно, не «предсказанная дата», а выбранная из контекста документа), `target_table` (одна из: `ClientSnapshotProfile`, `ClientProductState`, `EvidenceItem`, `PublicEvidenceItem` — enum, не свободный текст), `fact_kind` (для EvidenceItem-строк — словарь §4 из `ai-fact-extraction-attributes.md`; для Profile/ProductState-строк — NULL).
 
-**Граница AI**: стратегия 4 покрывает уровень B (синтетическая проза, известные паттерны). Уровень C (свободная проза реального аналитика — «вроде бы подключала, но точно не помню») — это US-008 AI-эксперимент, не предобработка. CIF спроектирован так, что AI-извлечённые факты (с `evidence_kind`, `exact_excerpt`, `source_observation_id`) ложатся в тот же resolver как `CIFTable`/`CIFFreeField` — но это отдельная фаза, не блокирующая 0–3.
+**Multi-doc / multi-snapshot**: agent/RAG-слой (вне первого шага, интерфейс готов) возвращает `{company → [doc_ids]}` и `{doc_id → snapshot_date}`. LLM получает отобранные документы по компании и эмитирует записи с `source_doc_id` + `snapshot_date` + `target_table` — executor раскладывает по таблицам. Группировка по срезу — на стороне LLM (контекст документа), не на стороне regex.
+
+**Что остаётся детерминированным (НЕ rule-слой извлечения — post-LLM инварианты FR-025):**
+- `exact_excerpt in source_note` дословно, иначе факт отброшен (не «улучшен»)
+- `fact_value` выводится из `exact_excerpt` тем же правилом, что baseline; иначе NULL
+- `fact_kind` — только whitelist §4; вне словаря → отброшено + warning
+- `kind ∈ {dms_state, ns_state, inn, source_client_id, region, …}` в ИИ-выводе → отброшено (для prose-уровня; для structured-Excel-уровня `dms_state` — валидная колонка, см. dual-schema ниже)
+- `link_status`/`link_basis` ИИ не заполняет — детерминированный слой поверх excerpt (ИНН в excerpt = verified)
+- `origin` (row/col/doc) обязателен в каждой записи схемы — без него FR-004 «ошибка с полем и строкой» невыполним
+
+**Dual-schema (критично, не противоречие):** схема Excel-полей валидна для **structured-upload** пути (админ загружает плоский Excel — `dms_state` там легитимная входная колонка, `_validate_rows` её проверяет). Для **prose-extraction** пути та же JSON-schema, НО `dms_state`/`ns_state` исключены из извлекаемых полей prose-уровня: «ДМС подключён» в прозе → `fact_kind=dms_presence_claim` (EvidenceItem), не `dms_state=present`. Иначе обход gate FR-013. Схема одна, контекст (structured vs prose) определяет, какие поля схемы LLM разрешено заполнять. Structured-output schema выражает это как `oneOf` / per-context `required` — не как отдельные схемы.
+
+Слой 2 возвращает `list[dict]` в том же формате, что удалённый resolver → существующий `_validate_rows` не меняется.
 
 ### 3.3 Слой 3 — Валидация (без изменений)
 
@@ -245,33 +259,28 @@ def resolve_layout(cif: CIFDocument) -> tuple[list[dict[str, str | None]], list[
 
 ## 7. Фазы реализации
 
-### Фаза 0 — CIF-контракт (1 файл, ~80 строк)
-- `app/services/cif.py` — dataclasses + сериализация
-- Тест: `tests/unit/test_cif.py` — создание, равенство, сериализация
+### Фаза 1 — адаптеры-структура-экстракторы + LLM-extraction schema (1 файл, ~250 строк)
+- `app/services/format_adapters.py` — `parse_xlsx_flexible`, `parse_csv_flexible`, `parse_docx`, `parse_pdf_text`. **Не делают layout-solving** — только структура с origin'ами: таблицы (ячейки row/col/bbox), merged-регионы, prose, free_fields. Никакого header-matching, regex, block-detection. `layout_resolver.py` **не создаётся** (resolver удалён из плана — §3.2).
+- `app/services/extraction_schema.py` — JSON-schema (Excel-поля + routing: `source_doc_id`, `snapshot_date`, `target_table`, `fact_kind`) + dual-context (structured vs prose → какие поля схемы LLM разрешено заполнять; prose-путь исключает `dms_state`/`ns_state`/`inn`/`source_client_id`).
+- `app/services/llm_extraction.py` — вызов LLM (Ollama, qwen3:4b как в `evaluate-ai`), structured output по schema, `temperature 0`, `seed`, версии (model/prompt) в `DataSnapshot.change_set_json` (FR-032).
+- Тесты: `tests/unit/test_format_adapters.py` (структура с origin, не строки), `tests/unit/test_extraction_schema.py` (dual-context: prose не принимает `dms_state`, structured принимает), `tests/unit/test_llm_extraction.py` (mock LLM → schema-conformance; gate: excerpt не в источнике → отброшен; gate: `dms_state` в prose-выводе → отброшен; gate: kind вне словаря → отброшен).
+- Существующие `tests/integration/test_import_preview.py` — **проходят без изменений** (structured CSV/XLSX путь остаётся детерминированным — развилка №1, нужен ответ пользователя).
 
-### Фаза 1 — xlsx_flexible + csv_flexible + prose extraction (1 файл, ~250 строк)
-- `app/services/format_adapters.py` — `parse_xlsx_flexible`, `parse_csv_flexible`
-- `app/services/layout_resolver.py` — columnar + vertical + **prose pattern extraction (Strategy 4)**
-- Интеграция в `parse_upload` — route by suffix
-- Тесты: `tests/unit/test_format_adapters.py`, `tests/unit/test_layout_resolver.py`
-- Существующие `tests/integration/test_import_preview.py` — **должны пройти без изменений**
-- Prose-тест: DOCX с «Клиент DEMO-001, ДМС подключён с 10.01.2024» → 1 строка в preview. DOCX с «вроде бы подключала» → `warnings`, не строка.
+### Фаза 2 — multi-doc/multi-snapshot routing + gates (1 файл, ~150 строк)
+- `app/services/extraction_router.py` — принимает LLM-вывод (записи с `source_doc_id`/`snapshot_date`/`target_table`/`fact_kind`), группирует по `snapshot_date`+`source_doc_id`, раскладывает по таблицам (`ClientSnapshotProfile`, `ClientProductState`, `EvidenceItem`, `PublicEvidenceItem`). **Не извлекает** — только routing + gate-проверки (§5 из `ai-fact-extraction-attributes.md`).
+- Gates как post-LLM инварианты: excerpt-first (`exact_excerpt in source` дословно, иначе отброшен + `unsupported_claim_count`), value-from-excerpt (иначе NULL), kind-whitelist (только §4), no-state/no-identity (prose-context: `dms_state`/`inn`/`source_client_id` в ИИ-выводе → отброшен), link-детерминированный слой (ИНН в excerpt → verified; ИИ не заполняет).
+- Тесты: routing (2 документа одной компании → 2 `snapshot_date` → правильные `target_table`), gate (excerpt не дословно → отброшен), gate (`dms_state` в prose → отброшен), gate (kind вне словаря → отброшен), gate (value не выводится из excerpt → NULL, kind сохранён).
 
-### Фаза 2 — docx + pdf_text (1 файл, ~150 строк)
-- `parse_docx`, `parse_pdf_text` в `format_adapters.py`
-- Зависимости в `pyproject.toml`: `python-docx`, `pdfplumber`
-- Тесты: docx с таблицей + prose, pdf с таблицей, pdf без текстового слоя
+### Фаза 3 — интеграция + E2E
+- `import_preview_service` принимает CIF + LLM-вывод (не только bytes). Structured CSV/XLSX идёт детерминированным путём (развилка №1), prose/PDF/DOCX/multi-doc — LLM-путём.
+- E2E: DOCX с prose «Клиент DEMO-001, ДМС подключён с 10.01.2024, численность 125» → LLM → 1 запись `EvidenceItem` (`fact_kind=employee_count`, `exact_excerpt` дословно). DOCX с «вроде бы подключала» → `information_gap`/warning, не факт.
+- E2E: 2 документа одной компании, оба «следующий срез» → LLM эмитирует 2 `snapshot_date` → `extraction_router` раскладывает в `ClientSnapshotProfile` разных срезов + `EvidenceItem` с `source_doc_id` каждого.
+- `expected_cases` из `seed.json` (A/B/C/G/D/E) совпадают через LLM-путь.
 
-### Фаза 3 — интеграция + end-to-end
-- `import_preview_service` принимает CIF (не только bytes)
-- E2E: загрузка `.docx` → preview → confirm → snapshot в БД
-- E2E: загрузка `.pdf` (текстовый) → preview → confirm
-
-### Фаза 4 (вне первого шага) — pdf_scan_vlm
-- `app/services/pdf_scan_adapter.py`
-- Рендер страницы → VLM через Ollama → CIF
-- Промпт со схемой `_ALIASES`
-- Тест: синтетический PDF-скан (рендер таблицы в изображение) → VLM → CIF
+### Фаза 4 (вне первого шага) — pdf_scan_vlm + RAG/retrieve
+- `app/services/pdf_scan_adapter.py` — рендер страницы → VLM (qwen2.5-vl) → CIF → тот же LLM-extraction путь (не отдельный).
+- `app/services/doc_retriever.py` — RAG/agent: `{company → [doc_ids]}`, `{doc_id → snapshot_date}`. LLM получает отобранные документы по компании, не весь корпус.
+- Тест: синтетический PDF-скан (рендер таблицы в изображение) → VLM → CIF → LLM → запись в правильную таблицу.
 
 ## 8. Зависимости
 
@@ -292,16 +301,20 @@ def resolve_layout(cif: CIFDocument) -> tuple[list[dict[str, str | None]], list[
 - `tests/contract/test_import_api.py` — контракт API не меняется (расширяем suffixes, не ломаем старые).
 
 ### Новые unit-тесты
-- `test_cif.py` — CIF dataclasses, сериализация, равенство
-- `test_format_adapters.py` — xlsx_flexible (merged cells, multi-sheet, offset), csv_flexible (CP1251, TSV, кавычки), docx (таблица + prose), pdf_text (таблица, no-text-layer)
-- `test_layout_resolver.py` — columnar (плоская таблица), vertical (label-value вразброс), block (повторяющийся паттерн), mixed (несколько таблиц → выбирает с наибольшим body)
+- `test_cif.py` — CIF dataclasses, сериализация, равенство (CIF = структура с origin для входа LLM, не для resolver'а)
+- `test_format_adapters.py` — xlsx_flexible (merged cells, multi-sheet, offset → структура+origin, **не строки**), csv_flexible (CP1251, TSV, кавычки → структура), docx (таблица + prose + origin), pdf_text (таблица, no-text-layer → warning flag)
+- `test_extraction_schema.py` — dual-context: prose-schema rejects `dms_state`/`ns_state`/`inn`/`source_client_id` as fillable; structured-schema accepts Excel-колонки including `dms_state`; routing fields required in both
+- `test_llm_extraction.py` — mock LLM: schema-conformance; excerpt-not-in-source → discarded+unsupported_claim; `dms_state` in prose output → discarded; kind outside §4 whitelist → discarded; value-not-derivable → NULL+kind kept
+- `test_extraction_router.py` — 2 docs same company → 2 snapshot_date → correct target_table; grouping by snapshot_date+source_doc_id; gate passthrough (router не извлекает)
 
 ### Новые integration-тесты
-- `test_import_preview_flexible.py` — загрузка `.docx` → preview → confirm → snapshot
-- `test_import_preview_pdf.py` — загрузка `.pdf` (текстовый) → preview → confirm
+- `test_import_preview_flexible.py` — загрузка `.docx` (prose) → LLM → preview → confirm → `EvidenceItem` snapshot
+- `test_import_preview_pdf.py` — загрузка `.pdf` (текстовый) → LLM → preview → confirm
+- `test_multi_doc_multi_snapshot.py` — 2 документа одной компании, оба «следующий срез» → 2 snapshot, разложены по таблицам; `source_doc_id` каждой записи указывает на свой документ
 
-### Контрольные случаи (из spec expected_cases)
-- Синтетический seed (12 клиентов, 2 среза) — загрузить через новый pipeline, сверить с `expected_cases` из `seed.json`
+### Контрольные случаи (из spec expected_cases + ai_experiments)
+- Синтетический seed (12 клиентов, 2 среза) — структурированный Excel → детерминированный путь → `expected_cases` совпадают (A/B/C/G/D/E).
+- `ai_experiments/datasets/v1/cases.jsonl` (employee_count, baseline 6/7) — LLM-путь: excerpt-first gate даёт unsupported=0; полнота ≥ baseline на v1 (тот же criterion protocol.md). Расширение словаря §4 → `synthetic-notes-v2`, не правка v1.
 - Public package — **не** через новый pipeline (отдельный `public_seed_loader`, не трогаем)
 
 ## 10. Влияние на spec
@@ -328,14 +341,14 @@ Edge cases — добавить:
 
 ## 12. Что НЕ делаем
 
-- Не трогаем `public_seed_loader.py` — отдельный путь для публичных данных, не через новый pipeline.
-- Не трогаем `_validate_rows` — валидация корректна, проблема только на входе.
-- Не меняем `ParsedUpload` — downstream не ломается.
+- Не делаем rule-слой извлечения: multi-strategy resolver (columnar/vertical/block), `_ALIASES` header-matching как механизм извлечения, regex-prose Strategy 4 — удалены (решение пользователя). Structured CSV/XLSX upload сохраняет детерминированный `_validate_rows` — это валидация, не извлечение.
+- **Не убираем post-LLM gates** (FR-023/FR-025 — требование спеки, не наш дизайн): excerpt-first, value-from-excerpt, kind-whitelist, no-state/no-identity, link-детерминированный слой. Без них LLM даёт unsupported claims > 0. Это не rule-слой извлечения, а инварианты верификации поверх LLM-вывода.
+- **Не отдаём идентичность/состояние LLM** даже при отказе от rule-extraction: `source_client_id`/`inn`/`link_status` — детерминированный слой (regex+checksum+правило ИНН-в-excerpt); `dms_state`/`ns_state`/`card_status` — вычисляемый card/bundle слой. LLM извлекает `*_presence_claim` (EvidenceItem), не состояние — иначе обход FR-013/FR-014.
 - Не добавляем XLS/XLSM — FR-003.
-- Не добавляем ODS/Parquet/HTML/RTF — вне scope «чем пользуется аналитик».
-- VLM-scan — не в первом шаге, интерфейс готов.
-- **Не извлекаем факты из свободной прозы реального аналитика (уровень C) в предобработке.** Это US-008 AI-эксперимент. Предобработка покрывает только уровень B — синтетические паттерны (Strategy 4). Проза, не матчнувшаяся к паттернам, остаётся в `warnings` предпросмотра как «нераспознанный текст», не выбрасывается.
-- Не меняем `ImportPreview` / `ImportReport` persistence.
+- Не добавляем ODS/Parquet/HTML/RTF — вне scope.
+- VLM-scan + RAG/retrieve — не в Фазах 0–3, CIF→LLM→router интерфейс готов.
+- **Baseline `employee-count-rules-v1` не удаляем** — измерительная линейка FR-023 (protocol.md), не production rule-слой. «Drop rules» = из production-извлечения, не из эксперимента (развилка №1).
+- Не меняем `ImportPreview`/`ImportReport` persistence.
 
 ## 13. Критерий завершения фаз
 
