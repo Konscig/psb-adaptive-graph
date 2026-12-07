@@ -1,0 +1,8 @@
+{
+  "01-register-continued-without-header.pdf": "4b06ec86d919691a20fc63e8759245d845523aaaa3c89cae03c0dcef9bc7b027",
+  "02-separate-register-on-adjacent-page.pdf": "b097bd812728dcb3919367b57e6a826d30a300c78dd76a1c57a8d73ba481db4c",
+  "03-image-tiles-in-mixed-pdf.pdf": "1c4bc6e4e876df2e0cb233699cd8dfa2c84d2a5b45d8a92c3ee50d4de3cf6afd",
+  "04-offset-columns.pdf": "8f61a6c17cc6accc5ec2495cdd675adcfe89adb821dc25b0a8c75c6f8c2bfd52",
+  "05-printer-marks-outside-crop.pdf": "eebf0678600023db24506305c308fc5678261f9d660fd604e13f392fb9da26e7",
+  "06-headerless-continuation-missing-id.pdf": "0ad290c3e6afed8376901cf1df57c8e89c2edaaa5a240b5e95416ae0f90a2c5e"
+}

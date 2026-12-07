@@ -14,6 +14,13 @@ class Settings(BaseSettings):
     preview_ttl_seconds: int = 30 * 60
     max_upload_bytes: int = 10 * 1024 * 1024
     max_upload_rows: int = 50_000
+    document_llm_enabled: bool = False
+    document_llm_approved_sha256: str = ""
+    document_llm_max_input_chars: int = 40_000
+    document_llm_max_fragment_tokens: int = 6_000
+    document_llm_max_requests: int = 12
+    document_llm_model: str = "GigaChat-4-708B-A41B"
+    document_llm_tokenizer_file: Path | None = None
     allowed_origin: str = "http://127.0.0.1:8000"
     demo_timezone: str = "Asia/Yekaterinburg"
 

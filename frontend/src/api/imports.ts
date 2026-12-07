@@ -4,6 +4,21 @@ export type ImportIssue = {
   row: number | null;
   field: string;
   message: string;
+  sources?: Array<FieldSource & { value: string }>;
+};
+
+type SourceExcerpt = {
+  locator: string;
+  quote: string;
+  excerpt_sha256: string;
+  page?: number;
+  bbox?: [number, number, number, number];
+};
+
+export type FieldSource = SourceExcerpt & {
+  label_locator?: string;
+  label_text?: string;
+  related_sources?: SourceExcerpt[];
 };
 
 export type ImportPreview = {
@@ -19,6 +34,9 @@ export type ImportPreview = {
   can_confirm: boolean;
   expires_at: string;
   upload_sha256: string;
+  extraction_method?: "document";
+  field_sources?: Array<Record<string, FieldSource>>;
+  snapshot_date_sources?: FieldSource[];
 };
 
 export type Snapshot = {
@@ -54,10 +72,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export async function createImportPreview(file: File, mapping?: Record<string, string>) {
+export async function createImportPreview(file: File, mapping?: Record<string, string>, mode: "auto" | "document" = "auto") {
   const form = new FormData();
   form.append("file", file);
   if (mapping !== undefined) form.append("column_mapping", JSON.stringify(mapping));
+  if (mode === "document") form.append("extraction_mode", mode);
   return request<ImportPreview>("/api/v1/imports/preview", { method: "POST", body: form });
 }
 
@@ -66,12 +85,12 @@ export async function confirmSnapshot(input: {
   column_mapping: Record<string, string>;
   snapshot_date: string;
   accepted_warnings: string[];
-}) {
+}, idempotencyKey: string = crypto.randomUUID()) {
   return request<Snapshot>("/api/v1/snapshots", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "Idempotency-Key": crypto.randomUUID(),
+      "Idempotency-Key": idempotencyKey,
     },
     body: JSON.stringify({ ...input, demo_role: "administrator" }),
   });

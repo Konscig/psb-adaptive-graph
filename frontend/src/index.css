@@ -989,6 +989,48 @@ h1 {
   color: #61738a;
 }
 
+.import-document-row {
+  padding: 12px 16px;
+  border: 1px solid #dce3eb;
+  border-radius: 10px;
+}
+
+.import-document-row summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.import-document-row dt {
+  margin-top: 12px;
+  font-weight: 650;
+}
+
+.import-document-row dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.import-citation {
+  margin: 6px 0;
+  padding-left: 12px;
+  border-left: 2px solid #dce3eb;
+  overflow-wrap: anywhere;
+}
+
+.import-citation blockquote {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.import-citation figcaption {
+  color: #61738a;
+  font-size: 13px;
+}
+
+.issue > .import-citation {
+  grid-column: 1 / -1;
+}
+
 .warning-acceptance {
   display: grid;
   gap: 10px;

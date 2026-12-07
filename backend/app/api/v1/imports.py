@@ -5,6 +5,7 @@ import time
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.persistence.database import get_session
@@ -25,6 +26,7 @@ router = APIRouter(prefix="/api/v1/imports", tags=["imports"])
 async def create_preview(
     file: UploadFile = File(...),
     column_mapping: str | None = Form(default=None),
+    extraction_mode: str = Form(default="auto"),
     session: Session = Depends(get_session),
 ):
     filename = file.filename or "upload.csv"
@@ -45,6 +47,10 @@ async def create_preview(
                 detail={"code": "COLUMN_MAPPING_INVALID", "message": "Column mapping must map field names to column names"},
             )
 
+    return await run_in_threadpool(_create_preview, session, filename, content, mapping, extraction_mode)
+
+
+def _create_preview(session: Session, filename: str, content: bytes, mapping: dict[str, str] | None, extraction_mode: str):
     operation_id = uuid4()
     started = record_event(
         session,
@@ -62,6 +68,7 @@ async def create_preview(
             filename=filename,
             content=content,
             column_mapping=mapping,
+            extraction_mode=extraction_mode,
         )
     except UploadParseError as exc:
         session.rollback()
@@ -77,7 +84,22 @@ async def create_preview(
             message_code=exc.code,
         )
         session.commit()
-        status_code = 413 if exc.code in {"UPLOAD_TOO_LARGE", "ROW_LIMIT_EXCEEDED", "XLSX_EXPANSION_LIMIT", "XLSX_ARCHIVE_LIMIT"} else 422
+        status_code = {
+            "UPLOAD_TOO_LARGE": 413,
+            "ROW_LIMIT_EXCEEDED": 413,
+            "XLSX_EXPANSION_LIMIT": 413,
+            "XLSX_ARCHIVE_LIMIT": 413,
+            "DOCX_EXPANSION_LIMIT": 413,
+            "DOCX_ARCHIVE_LIMIT": 413,
+            "PDF_PAGE_LIMIT": 413,
+            "PDF_COMPLEXITY_LIMIT": 413,
+            "DOCUMENT_INPUT_LIMIT": 413,
+            "DOCUMENT_LLM_DISABLED": 503,
+            "DOCUMENT_SYSTEM_PROMPT_LIMIT": 503,
+            "DOCUMENT_LLM_UNAVAILABLE": 503,
+            "DOCUMENT_LLM_INVALID_RESPONSE": 502,
+            "DOCUMENT_NOT_APPROVED": 403,
+        }.get(exc.code, 422)
         raise HTTPException(status_code=status_code, detail={"code": exc.code, "message": str(exc)}) from exc
     record_event(
         session,

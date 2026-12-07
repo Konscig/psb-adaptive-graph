@@ -1,4 +1,13 @@
-"""Evidence with mode-bound source observations."""
+"""Evidence with mode-bound source observations.
+
+T008 (landed 2026-12-06 by explicit user word — question "Слово по T008+NC-07",
+answer «Разрешить upload сейчас»; before that the plan-recorded blocker required
+the user word to edit this code): `evidence_items.data_mode` accepts
+'synthetic' AND 'upload' (upload = user-supplied document facts entered through
+the confirm-write path with recorded provenance). PublicEvidenceItem stays
+'public'-only; product_context_items.data_mode is intentionally untouched.
+Upload provenance lives on SourceObservation.upload_origin / locator /
+metadata_json (see sources.py, same decision record)."""
 
 from datetime import date, datetime
 from uuid import UUID, uuid4
@@ -13,7 +22,7 @@ class EvidenceItem(Base):
     __tablename__ = "evidence_items"
     __table_args__ = (
         CheckConstraint("link_status IN ('verified', 'uncertain', 'unlinked')", name="link_status_valid"),
-        CheckConstraint("data_mode = 'synthetic'", name="synthetic_evidence_only"),
+        CheckConstraint("data_mode IN ('synthetic','upload')", name="evidence_data_mode_allowed"),
         ForeignKeyConstraint(
             ["source_observation_id", "data_mode"],
             ["source_observations.observation_id", "source_observations.data_mode"],

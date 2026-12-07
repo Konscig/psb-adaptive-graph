@@ -113,13 +113,16 @@ def confirm_import_snapshot(
     if previous is not None:
         return snapshot_from_idempotent_event(session, previous)
 
-    preview = session.get(ImportPreview, preview_id)
+    preview = session.scalar(select(ImportPreview).where(ImportPreview.preview_id == preview_id).with_for_update())
     if preview is None:
         raise ImportPreviewNotFound("Import preview was not found")
     now = datetime.now(UTC)
     if _as_utc(preview.expires_at) <= now:
         raise ImportPreviewExpired("Import preview has expired")
     if preview.confirmed_at is not None:
+        previous = lookup_idempotent_event(session, event_type=event_type, key_hash=key_hash, request_hash=request_hash)
+        if previous is not None:
+            return snapshot_from_idempotent_event(session, previous)
         raise SnapshotOperationError("PREVIEW_ALREADY_CONFIRMED", "This preview has already created a snapshot")
     if preview.issue_summary.get("blocking"):
         raise SnapshotOperationError("IMPORT_HAS_BLOCKING_ERRORS", "Blocking import issues must be corrected first", 422)
@@ -135,6 +138,13 @@ def confirm_import_snapshot(
     version = (session.scalar(select(func.max(DataSnapshot.version)).where(DataSnapshot.snapshot_date == snapshot_date)) or 0) + 1
     snapshot_data = preview.preview_json
     content_hash = preview.upload_sha256
+    change_set = {"changed_entities": [], "accepted_warnings": sorted(warning_codes)}
+    is_document = snapshot_data.get("extraction_method") == "document"
+    if is_document:
+        change_set["document_extraction"] = {
+            "provenance": snapshot_data["extraction_provenance"],
+            "snapshot_date_sources": snapshot_data["snapshot_date_sources"],
+        }
     report = ImportReport(
         preview_id=preview.preview_id,
         counts={"rows": snapshot_data["row_count"], "warnings": len(warning_codes)},
@@ -154,14 +164,14 @@ def confirm_import_snapshot(
         content_sha256=content_hash,
         confirmed_by_demo_role=demo_role,
         confirmed_at=now,
-        change_set_json={"changed_entities": [], "accepted_warnings": sorted(warning_codes)},
+        change_set_json=change_set,
     )
     session.add(snapshot)
     session.flush()
     report.snapshot_id = snapshot.snapshot_id
     source = DataSource(
-        data_mode="synthetic",
-        source_name="Confirmed synthetic upload",
+        data_mode="upload" if is_document else "synthetic",
+        source_name="Confirmed document upload" if is_document else "Confirmed synthetic upload",
         source_sha256=content_hash,
         metadata_json={"snapshot_id": str(snapshot.snapshot_id)},
     )
@@ -174,6 +184,7 @@ def confirm_import_snapshot(
         source=source,
         rows=snapshot_data.get("rows", []),
         row_numbers=snapshot_data.get("row_numbers", []),
+        field_sources=snapshot_data.get("field_sources"),
         products=products,
         snapshot_date=snapshot_date,
     )
@@ -355,7 +366,7 @@ def create_snapshot_revision(
                 connected_at=old_state.connected_at,
                 disconnected_at=old_state.disconnected_at,
                 source_observation_id=old_state.source_observation_id,
-                data_mode="synthetic",
+                data_mode=old_state.data_mode,
             )
             session.add(new_state)
             state_by_product[old_state.product_id] = new_state
@@ -389,6 +400,7 @@ def create_snapshot_revision(
             state.connected_at = new_connected if state_value is True else state.connected_at
             state.disconnected_at = new_disconnected
             state.source_observation_id = observation_by_client[client.source_client_id].observation_id
+            state.data_mode = "synthetic"
         for state_field, product in (("dms_connected_at", product_dms), ("dms_disconnected_at", product_dms), ("ns_connected_at", product_ns), ("ns_disconnected_at", product_ns)):
             if product is None or (client.source_client_id, state_field) not in normalized_changes:
                 continue
@@ -408,15 +420,17 @@ def create_snapshot_revision(
             if state.disconnected_at:
                 state.is_present = False
             state.source_observation_id = observation_by_client[client.source_client_id].observation_id
+            state.data_mode = "synthetic"
         old_evidence = session.scalars(select(EvidenceItem).where(EvidenceItem.profile_id == profile.profile_id))
         for evidence in old_evidence:
-            if evidence.evidence_kind == "note" and (client.source_client_id, "note") in normalized_changes:
+            field = "display_name" if evidence.evidence_kind == "client_name" else evidence.evidence_kind
+            if (client.source_client_id, field) in normalized_changes:
                 continue
             session.add(
                 EvidenceItem(
                     profile_id=new_profile.profile_id,
                     source_observation_id=evidence.source_observation_id,
-                    data_mode="synthetic",
+                    data_mode=evidence.data_mode,
                     evidence_kind=evidence.evidence_kind,
                     exact_excerpt=evidence.exact_excerpt,
                     locator=evidence.locator,
@@ -505,6 +519,7 @@ def _create_profiles_from_rows(
     row_numbers: list[int],
     products: dict[str, Product],
     snapshot_date: date,
+    field_sources: list[dict[str, Any]] | None = None,
 ) -> int:
     for index, row in enumerate(rows):
         source_client_id = row["source_client_id"]
@@ -531,14 +546,21 @@ def _create_profiles_from_rows(
         )
         session.add(profile)
         session.flush()
+        row_locator = f"row:{row_numbers[index] if index < len(row_numbers) else index + 2}"
+        row_sources = field_sources[index] if field_sources is not None else {}
+        identity_source = row_sources.get("source_client_id", {})
+        observation_metadata = {"source_client_id": source_client_id}
+        if row_sources:
+            observation_metadata["field_sources"] = row_sources
         observation = SourceObservation(
             source_id=source.source_id,
-            data_mode="synthetic",
-            locator=f"row:{row_numbers[index] if index < len(row_numbers) else index + 2}",
+            data_mode=source.data_mode,
+            locator=identity_source.get("locator", row_locator),
             observed_at=datetime.now(UTC),
             as_of_date=snapshot_date,
             source_sha256=source.source_sha256,
-            metadata_json={"source_client_id": source_client_id},
+            excerpt_sha256=identity_source.get("excerpt_sha256"),
+            metadata_json=observation_metadata,
         )
         session.add(observation)
         session.flush()
@@ -555,19 +577,36 @@ def _create_profiles_from_rows(
                     connected_at=_date_value(row.get(f"{prefix}_connected_at")),
                     disconnected_at=_date_value(row.get(f"{prefix}_disconnected_at")),
                     source_observation_id=observation.observation_id,
-                    data_mode="synthetic",
+                    data_mode=source.data_mode,
                 )
             )
         note = row.get("note")
-        if note:
+        for field, excerpt in row_sources.items():
             session.add(
                 EvidenceItem(
                     profile_id=profile.profile_id,
                     source_observation_id=observation.observation_id,
-                    data_mode="synthetic",
+                    data_mode=source.data_mode,
+                    evidence_kind=field,
+                    exact_excerpt=excerpt["quote"],
+                    locator=excerpt["locator"],
+                    as_of_date=snapshot_date,
+                    observed_at=observation.observed_at,
+                    link_status="verified",
+                    link_basis="confirmed document extraction",
+                    excerpt_sha256=excerpt["excerpt_sha256"],
+                    metadata_json={**excerpt, "value": row[field]},
+                )
+            )
+        if note and "note" not in row_sources:
+            session.add(
+                EvidenceItem(
+                    profile_id=profile.profile_id,
+                    source_observation_id=observation.observation_id,
+                    data_mode=source.data_mode,
                     evidence_kind="note",
                     exact_excerpt=str(note),
-                    locator=f"row:{row_numbers[index] if index < len(row_numbers) else index + 2}:note",
+                    locator=f"{row_locator}:note",
                     as_of_date=snapshot_date,
                     observed_at=datetime.now(UTC),
                     link_status="verified",

@@ -8,12 +8,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from app.persistence.models.imports import ImportPreview, ImportReport
-from app.services.import_parser import ParsedUpload, parse_upload
+from app.services.import_parser import ParsedUpload, UploadParseError, parse_upload
 from app.settings import settings
 
 _MAX_ISSUES = 500
 _ALIASES: dict[str, tuple[str, ...]] = {
-    "source_client_id": ("client id", "client_id", "source client id", "source_client_id", "id клиента", "код клиента"),
+    "source_client_id": ("client id", "client_id", "source client id", "source_client_id", "id клиента", "код клиента", 'Клиент'),
     "inn": ("inn", "инн"),
     "client_name": ("name", "client name", "client_name", "company", "наименование", "название", "компания"),
     "region": ("region", "регион"),
@@ -43,6 +43,7 @@ _STATE_ALIASES = {
     "unknown": "unknown",
     "неизвестно": "unknown",
 }
+_FREE_XLSX_HEADER_ERRORS = {"HEADER_MISSING", "BLANK_HEADER", "DUPLICATE_HEADERS", "XLSX_HEADER_MISSING"}
 
 
 class ImportPreviewExpired(ValueError):
@@ -75,22 +76,41 @@ def preview_import(
     filename: str,
     content: bytes,
     column_mapping: dict[str, str] | None = None,
+    extraction_mode: str = "auto",
     now: datetime | None = None,
 ) -> dict[str, object]:
     now = _as_utc(now or datetime.now(UTC))
-    parsed = parse_upload(
-        filename,
-        content,
-        max_upload_bytes=settings.max_upload_bytes,
-        max_upload_rows=settings.max_upload_rows,
-    )
+    suffix = Path(filename).suffix.lower().removeprefix(".")
+    parsed = _structured_upload(filename, suffix, content, column_mapping, extraction_mode)
+    document = None
+    if parsed is None:
+        from app.services.document_import import extract_document_rows
+
+        if not content:
+            raise UploadParseError("EMPTY_FILE", "The uploaded file is empty")
+        if len(content) > settings.max_upload_bytes:
+            raise UploadParseError("UPLOAD_TOO_LARGE", "File exceeds the configured size limit")
+        document = extract_document_rows(suffix, content)
+        parsed = document.parsed
     purge_expired_previews(session, now=now)
-    proposed_mapping = propose_column_mapping(parsed.columns)
-    selected_mapping = column_mapping if column_mapping is not None else proposed_mapping
     issues = list(parsed.parser_issues)
-    _validate_mapping(parsed, selected_mapping, issues)
-    mapped_rows = _mapped_rows(parsed, selected_mapping)
-    _validate_rows(parsed, selected_mapping, mapped_rows, issues)
+    if document is None:
+        proposed_mapping = propose_column_mapping(parsed.columns)
+        selected_mapping = column_mapping if column_mapping is not None else proposed_mapping
+        _validate_mapping(parsed, selected_mapping, issues)
+        mapped_rows = _mapped_rows(parsed, selected_mapping)
+        validation_mapping = selected_mapping
+    else:
+        proposed_mapping = selected_mapping = {}
+        mapped_rows = parsed.rows
+        validation_mapping = dict(zip(parsed.columns, parsed.columns, strict=True))
+    _validate_rows(parsed, validation_mapping, mapped_rows, issues)
+    document_metadata = {
+        "extraction_method": "document",
+        "field_sources": document.field_sources,
+        "snapshot_date_sources": document.date_sources,
+        "extraction_provenance": document.provenance,
+    } if document is not None else {}
     issue_total = len(issues)
     blocking = any(issue["severity"] == "error" for issue in issues)
     preview_id = uuid4()
@@ -111,6 +131,7 @@ def preview_import(
             "row_numbers": parsed.row_numbers,
             "selected_mapping": selected_mapping,
             "suggested_snapshot_date": _suggest_date(mapped_rows),
+            **document_metadata,
         },
         issue_summary={
             "issues": issues[:_MAX_ISSUES],
@@ -122,6 +143,30 @@ def preview_import(
     session.add(snapshot)
     session.commit()
     return _serialize_preview(snapshot)
+
+
+def _structured_upload(
+    filename: str, suffix: str, content: bytes, mapping: dict[str, str] | None, mode: str,
+) -> ParsedUpload | None:
+    if mode not in {"auto", "document"}:
+        raise UploadParseError("EXTRACTION_MODE_INVALID", "Неизвестный режим извлечения")
+    if mode == "document" and suffix not in {"xlsx", "docx", "pdf"}:
+        raise UploadParseError("EXTRACTION_MODE_UNSUPPORTED", "Извлечение моделью доступно для XLSX, DOCX и PDF")
+    if mapping is not None and (suffix in {"docx", "pdf"} or mode == "document"):
+        raise UploadParseError("EXTRACTION_MAPPING_UNSUPPORTED", "Сопоставление колонок доступно только для табличного импорта")
+    if mode == "document" or suffix in {"docx", "pdf"}:
+        return None
+    flexible_xlsx = suffix == "xlsx" and mapping is None
+    try:
+        parsed = parse_upload(filename, content, max_upload_bytes=settings.max_upload_bytes,
+                              max_upload_rows=settings.max_upload_rows)
+    except UploadParseError as exc:
+        if flexible_xlsx and exc.code in _FREE_XLSX_HEADER_ERRORS:
+            return None
+        raise
+    if flexible_xlsx and not _REQUIRED <= propose_column_mapping(parsed.columns).keys():
+        return None
+    return parsed
 
 
 def get_import_preview(session: Session, preview_id: UUID | str, *, now: datetime | None = None) -> dict[str, object]:
@@ -239,6 +284,9 @@ def _validate_rows(
                 )
             connected = _parse_date(row.get(f"{prefix}_connected_at"))
             disconnected = _parse_date(row.get(f"{prefix}_disconnected_at"))
+            if disconnected and row.get(f"{prefix}_state") not in {"absent", "disconnected"}:
+                issues.append(_issue("DISCONNECTION_STATE_MISMATCH", "error", number, f"{prefix}_disconnected_at",
+                                     "A disconnection date requires an explicitly absent or disconnected product"))
             if connected and disconnected and disconnected < connected:
                 issues.append(
                     _issue(
@@ -295,10 +343,12 @@ def _issue(code: str, severity: str, row: int | None, field: str, message: str) 
 def _serialize_preview(preview: ImportPreview) -> dict[str, object]:
     issue_summary = preview.issue_summary or {}
     json = preview.preview_json or {}
+    rows = json.get("rows") or []
+    document = json.get("extraction_method") == "document"
     return {
         "preview_id": str(preview.preview_id),
         "columns": preview.detected_columns,
-        "rows": (json.get("rows") or [])[:50],
+        "rows": rows if document else rows[:50],
         "proposed_mapping": preview.proposed_mapping,
         "row_count": json.get("row_count", 0),
         "suggested_snapshot_date": json.get("suggested_snapshot_date"),
@@ -308,6 +358,11 @@ def _serialize_preview(preview: ImportPreview) -> dict[str, object]:
         "can_confirm": not issue_summary.get("blocking", False),
         "expires_at": _as_utc(preview.expires_at).isoformat(),
         "upload_sha256": preview.upload_sha256,
+        **({
+            "extraction_method": "document",
+            "field_sources": json.get("field_sources", []),
+            "snapshot_date_sources": json.get("snapshot_date_sources", []),
+        } if document else {}),
     }
 
 

@@ -35,7 +35,7 @@ class ClientProductState(Base):
             "disconnected_at IS NULL OR (is_present IS NOT NULL AND is_present = false)",
             name="disconnected_is_absent",
         ),
-        CheckConstraint("data_mode = 'synthetic'", name="synthetic_product_state_only"),
+        CheckConstraint("data_mode IN ('synthetic','upload')", name="product_state_data_mode_allowed"),
         ForeignKeyConstraint(
             ["source_observation_id", "data_mode"],
             ["source_observations.observation_id", "source_observations.data_mode"],

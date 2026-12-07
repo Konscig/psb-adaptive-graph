@@ -1,0 +1,12 @@
+{
+  "01-legal-memo.pdf": "e7a60da93bfa271cca643258aa97545124b0b2599526cc5502d2ebd5ddfe1b06",
+  "02-two-page-ruled-register.pdf": "5e48adc95e5d3bbc4a069609b4841ac33d92b5033783d90e496f14fed845756c",
+  "03-conflicting-register-dates.pdf": "d71e82dcae63d91d3cc51c256eacb3898abe141787096ed34d33fed3f38de167",
+  "04-annex-party-codes.pdf": "dc4e316069f95941978ef9c90cfab3d76011e9bc902807a34647bb83489258ca",
+  "05-parallel-columns.pdf": "534f0059c6ee62c0940a5e8aad63f5e9b2c972230875f4d22e72951aa4634c9a",
+  "06-borderless-register.pdf": "8d7a3ae697cb06d7cbb1e57e6f0186c9a80d91af0f0f5127b4bf9a456ee52e23",
+  "07-image-only-control.pdf": "64bb240804c4598fe139a587d7a7fb21c9702472943749b9b9bb05060c34954b",
+  "08-mixed-digital-and-scan.pdf": "ac7398757179c7f1677e8c0165196d9cb6b82579eb4669207c7a9d787602d717",
+  "09-long-text-layer.pdf": "b17d0c61cb9aeb2808bb8c6a4ca382cfc2aede0536a7ad320d25d4a979016619",
+  "10-password-protected-control.pdf": "0514045bbeb0160eb203574fce839f0d596a3bd4b58ada3a29b748e666363553"
+}

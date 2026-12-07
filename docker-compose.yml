@@ -21,6 +21,11 @@ services:
       APP_DATABASE_URL: postgresql+psycopg://postgres@db:5432/coverage
       APP_ALLOWED_ORIGIN: http://127.0.0.1:8000
       APP_STORAGE_DIR: /app/storage
+      APP_DOCUMENT_LLM_ENABLED: ${APP_DOCUMENT_LLM_ENABLED:-false}
+      APP_DOCUMENT_LLM_APPROVED_SHA256: ${APP_DOCUMENT_LLM_APPROVED_SHA256:-}
+      APP_DOCUMENT_LLM_TOKENIZER_FILE: ${APP_DOCUMENT_LLM_TOKENIZER_FILE:-/app/data/tokenizers/gigachat4.json}
+      APP_DOCUMENT_LLM_MAX_FRAGMENT_TOKENS: ${APP_DOCUMENT_LLM_MAX_FRAGMENT_TOKENS:-6000}
+      LLM_API_KEY: ${LLM_API_KEY:-}
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

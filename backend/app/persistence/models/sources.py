@@ -12,7 +12,13 @@ from app.persistence.models.base import Base, JSONDocument
 class DataSource(Base):
     __tablename__ = "data_sources"
     __table_args__ = (
-        CheckConstraint("data_mode IN ('synthetic', 'public')", name="data_mode_valid"),
+        # T008/NC-07 (user word 2026-12-06 «Разрешить upload сейчас» — same decision
+        # record as evidence.py:16 / sources.py:37 / domain/data_mode.py): data_sources
+        # data_mode accepts 'upload'. SourceObservation FK (source_id,data_mode) — the
+        # observation's 'upload' row resolves against the data_sources row with the same
+        # data_mode; otherwise upload provenance fails at this table's check before
+        # evidence_items (recorded boundary decision, not a silent schema change).
+        CheckConstraint("data_mode IN ('synthetic','public','upload')", name="data_mode_valid"),
         UniqueConstraint("source_id", "data_mode"),
         ForeignKeyConstraint(
             ["package_id", "data_mode"],
@@ -34,7 +40,7 @@ class DataSource(Base):
 class SourceObservation(Base):
     __tablename__ = "source_observations"
     __table_args__ = (
-        CheckConstraint("data_mode IN ('synthetic', 'public')", name="data_mode_valid"),
+        CheckConstraint("data_mode IN ('synthetic','public','upload')", name="data_mode_valid"),
         UniqueConstraint("observation_id", "data_mode"),
         ForeignKeyConstraint(
             ["source_id", "data_mode"],
@@ -52,3 +58,10 @@ class SourceObservation(Base):
     excerpt_sha256: Mapped[str | None] = mapped_column(String(64))
     source_sha256: Mapped[str | None] = mapped_column(String(64))
     metadata_json: Mapped[dict] = mapped_column(JSONDocument, default=dict, nullable=False)
+    @property
+    def upload_origin(self) -> str | None:
+        return (self.metadata_json or {}).get("upload_origin")
+
+    @upload_origin.setter
+    def upload_origin(self, value: str | None) -> None:
+        self.metadata_json = {**(self.metadata_json or {}), "upload_origin": value}

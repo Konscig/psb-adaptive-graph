@@ -5,9 +5,16 @@ import hashlib
 import io
 import zipfile
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from openpyxl import load_workbook
+
+_MONTHS = {
+    month: index for index, month in enumerate(
+        "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split(), start=1,
+    )
+}
 
 
 class UploadParseError(ValueError):
@@ -128,26 +135,10 @@ def _parse_xlsx(
 ) -> tuple[list[str], list[dict[str, str | None]], list[int], list[dict[str, object]]]:
     if not content.startswith(b"PK\x03\x04"):
         raise UploadParseError("XLSX_SIGNATURE_INVALID", "XLSX file signature is invalid")
-    stream = io.BytesIO(content)
-    try:
-        with zipfile.ZipFile(stream) as archive:
-            infos = archive.infolist()
-            if len(infos) > max_zip_entries:
-                raise UploadParseError("XLSX_ARCHIVE_LIMIT", "Workbook contains too many archive entries")
-            expanded_size = sum(info.file_size for info in infos)
-            if expanded_size > max_expanded_bytes:
-                raise UploadParseError("XLSX_EXPANSION_LIMIT", "Workbook expands beyond the configured limit")
-            if any(info.file_size > 0 and info.file_size / max(info.compress_size, 1) > 200 for info in infos):
-                raise UploadParseError("XLSX_EXPANSION_LIMIT", "Workbook compression ratio is too high")
-            names = {info.filename for info in infos}
-            if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
-                raise UploadParseError("XLSX_SIGNATURE_INVALID", "File is not a valid XLSX workbook")
-            if any(name.startswith("xl/externalLinks/") for name in names):
-                raise UploadParseError("XLSX_EXTERNAL_LINKS", "Workbooks with external links are not supported")
-            if any("vbaproject.bin" in name.lower() for name in names):
-                raise UploadParseError("XLSX_MACROS", "Macro-enabled workbooks are not supported")
-    except zipfile.BadZipFile as exc:
-        raise UploadParseError("XLSX_INVALID", "Workbook archive is invalid") from exc
+    validate_office_archive(
+        content, kind="XLSX", main_part="xl/workbook.xml",
+        max_expanded_bytes=max_expanded_bytes, max_zip_entries=max_zip_entries,
+    )
 
     try:
         workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
@@ -157,17 +148,21 @@ def _parse_xlsx(
         sheet = workbook.active
         if sheet is None:
             raise UploadParseError("XLSX_SHEET_MISSING", "Workbook has no active worksheet")
-        if sheet.max_column > 1_000:
+        if (sheet.max_column or 0) > 1_000:
             raise UploadParseError("XLSX_COLUMN_LIMIT", "Worksheet contains too many columns")
         values = sheet.iter_rows(values_only=False)
         first = next(values, None)
         if first is None:
             raise UploadParseError("XLSX_HEADER_MISSING", "Worksheet must contain a header row")
+        if len(first) > 1_000:
+            raise UploadParseError("XLSX_COLUMN_LIMIT", "Worksheet contains too many columns")
         columns = [_cell_value(cell.value, cell.data_type) or "" for cell in first]
         rows: list[dict[str, str | None]] = []
         row_numbers: list[int] = []
         parser_issues: list[dict[str, object]] = []
         for row_number, cells in enumerate(values, start=2):
+            if len(cells) > 1_000:
+                raise UploadParseError("XLSX_COLUMN_LIMIT", "Worksheet contains too many columns")
             if all(cell.value is None for cell in cells):
                 continue
             if len(rows) >= max_upload_rows:
@@ -197,6 +192,49 @@ def _cell_value(value: Any, data_type: str | None) -> str | None:
     if hasattr(value, "isoformat"):
         return value.isoformat()
     return str(value).strip() or None
+
+
+def normalize_document_date(value: str) -> str | None:
+    numeric = value.replace("/", ".").split(".")
+    written = value.casefold().split()
+    if len(written) == 4 and written[-1] in {"г", "г.", "года"}:
+        written.pop()
+    try:
+        if len(numeric) == 3 and all(part.isdecimal() for part in numeric) and len(numeric[-1]) == 4:
+            day, month, year = map(int, numeric)
+            return date(year, month, day).isoformat()
+        if len(written) == 3 and written[1] in _MONTHS and len(written[-1]) == 4:
+            day, month, year = written
+            return date(int(year), _MONTHS[month], int(day)).isoformat()
+        return date.fromisoformat(value.removesuffix("T00:00:00").removesuffix(" 00:00:00")).isoformat()
+    except (ValueError, KeyError):
+        return None
+
+
+def validate_office_archive(
+    content: bytes, *, kind: str, main_part: str,
+    max_expanded_bytes: int = 50 * 1024 * 1024, max_zip_entries: int = 2_000,
+) -> None:
+    if not content.startswith(b"PK\x03\x04"):
+        raise UploadParseError(f"{kind}_SIGNATURE_INVALID", "File signature does not match the format")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            entries = archive.infolist()
+            if len(entries) > max_zip_entries:
+                raise UploadParseError(f"{kind}_ARCHIVE_LIMIT", "File contains too many archive entries")
+            if sum(entry.file_size for entry in entries) > max_expanded_bytes or any(
+                entry.file_size > 200 * max(entry.compress_size, 1) for entry in entries
+            ):
+                raise UploadParseError(f"{kind}_EXPANSION_LIMIT", "File expands beyond the configured limit")
+            names = {entry.filename for entry in entries}
+            if not {"[Content_Types].xml", main_part} <= names:
+                raise UploadParseError(f"{kind}_SIGNATURE_INVALID", f"File is not a valid {kind} document")
+            if kind == "XLSX" and any(name.startswith("xl/externalLinks/") for name in names):
+                raise UploadParseError("XLSX_EXTERNAL_LINKS", "Workbooks with external links are not supported")
+            if any("vbaproject.bin" in name.lower() for name in names):
+                raise UploadParseError(f"{kind}_MACROS", "Macro-enabled documents are not supported")
+    except zipfile.BadZipFile as exc:
+        raise UploadParseError(f"{kind}_INVALID", "File archive is invalid") from exc
 
 
 def _validate_headers(columns: list[str]) -> None:
