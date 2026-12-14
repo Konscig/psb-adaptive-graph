@@ -1,0 +1,2 @@
+source_client_id,client_name,inn,region,segment,city,activity_type,employee_count,snapshot_date,dms_state,ns_state,dms_connected_at,dms_disconnected_at,note
+DEMO-CL-001,"ООО ""ДЕМО-БалтМашПроект""",DEMO-7810001735,Санкт-Петербургский,СБ,Санкт-Петербург,Машиностроение,310,2026-12-01,absent,absent,,,"Встреча с HR-директором 14.10.2026: фактический штат 310 чел. (рост сборочного участка), имущество и автопарк в РЕСО. Корпоративный ДМС ранее не оформляли, готовы рассмотреть расчёт программы со стоматологией на Q1 2027."

@@ -61,3 +61,10 @@ npm run e2e
 - [Фактические результаты проверок](specs/001-dms-coverage-mvp/acceptance-report.md)
 - [Спецификация](specs/001-dms-coverage-mvp/spec.md)
 - [Архитектурный план](specs/001-dms-coverage-mvp/plan.md)
+
+## Синтетические данные для демо
+
+Инструкция: [data/fixtures/import/README.md](data/fixtures/import/README.md)
+
+- `data/fixtures/import/` — срезы портфеля (CSV, TSV, XLSX)
+- `data/fixtures/documents/` — документы менеджера (PDF, DOCX, XLSX)
