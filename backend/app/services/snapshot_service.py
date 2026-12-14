@@ -342,6 +342,21 @@ def create_snapshot_revision(
     profiles_by_source: dict[str, ClientSnapshotProfile] = {}
     for profile in profiles:
         client = session.get(SyntheticClient, profile.client_id)
+        old_evidence = list(session.scalars(select(EvidenceItem).where(EvidenceItem.profile_id == profile.profile_id)))
+        old_note_text = next((item.exact_excerpt for item in old_evidence if item.evidence_kind == "note"), "")
+        attributes = dict(profile.attributes_json or {})
+        if (client.source_client_id, "note") in normalized_changes:
+            old_note_tokens = set(_bank_context_from_note(old_note_text))
+            new_note_tokens = _bank_context_from_note(normalized_changes[(client.source_client_id, "note")])
+            current_tokens = list(attributes.get("bank_product_context", []))
+            updated_tokens = [token for token in current_tokens if token not in old_note_tokens]
+            for token in new_note_tokens:
+                if token not in updated_tokens:
+                    updated_tokens.append(token)
+            if updated_tokens:
+                attributes["bank_product_context"] = updated_tokens
+            else:
+                attributes.pop("bank_product_context", None)
         new_profile = ClientSnapshotProfile(
             snapshot_id=child.snapshot_id,
             client_id=profile.client_id,
@@ -351,7 +366,7 @@ def create_snapshot_revision(
             city=profile.city,
             activity_type=profile.activity_type,
             employee_count=profile.employee_count,
-            attributes_json=profile.attributes_json or {},
+            attributes_json=attributes,
         )
         session.add(new_profile)
         session.flush()
@@ -376,7 +391,8 @@ def create_snapshot_revision(
         for state_field, product in (("dms_state", product_dms), ("ns_state", product_ns)):
             if product is None or (client.source_client_id, state_field) not in normalized_changes:
                 continue
-            state_value = _state_value(normalized_changes[(client.source_client_id, state_field)])
+            raw_state = str(normalized_changes[(client.source_client_id, state_field)])
+            state_value = _state_value(raw_state)
             state = state_by_product.get(product.product_id)
             if state is None:
                 state = ClientProductState(profile_id=new_profile.profile_id, product_id=product.product_id, data_mode="synthetic")
@@ -387,8 +403,8 @@ def create_snapshot_revision(
             connected_field = (client.source_client_id, f"{prefix}_connected_at")
             disconnected_field = (client.source_client_id, f"{prefix}_disconnected_at")
             new_connected = _date_value(normalized_changes[connected_field]) if connected_field in normalized_changes else state.connected_at
-            new_disconnected = _date_value(normalized_changes[disconnected_field]) if disconnected_field in normalized_changes else None
-            if normalized_changes[(client.source_client_id, state_field)] == "disconnected" and new_disconnected is None:
+            new_disconnected = _date_value(normalized_changes[disconnected_field]) if disconnected_field in normalized_changes else state.disconnected_at
+            if raw_state == "disconnected" and new_disconnected is None:
                 raise SnapshotOperationError(
                     "DISCONNECTION_DATE_REQUIRED",
                     "A disconnected product state requires its disconnection date",
@@ -400,8 +416,15 @@ def create_snapshot_revision(
                     "Disconnection date cannot precede connection date",
                     422,
                 )
-            state.connected_at = new_connected if state_value is True else state.connected_at
-            state.disconnected_at = new_disconnected
+            if raw_state == "present":
+                state.connected_at = new_connected
+                state.disconnected_at = None
+            elif raw_state == "disconnected":
+                state.connected_at = new_connected
+                state.disconnected_at = new_disconnected
+            else:
+                state.connected_at = None
+                state.disconnected_at = None
             state.source_observation_id = observation_by_client[client.source_client_id].observation_id
             state.data_mode = "synthetic"
         for state_field, product in (("dms_connected_at", product_dms), ("dms_disconnected_at", product_dms), ("ns_connected_at", product_ns), ("ns_disconnected_at", product_ns)):
@@ -424,7 +447,6 @@ def create_snapshot_revision(
                 state.is_present = False
             state.source_observation_id = observation_by_client[client.source_client_id].observation_id
             state.data_mode = "synthetic"
-        old_evidence = session.scalars(select(EvidenceItem).where(EvidenceItem.profile_id == profile.profile_id))
         for evidence in old_evidence:
             field = "display_name" if evidence.evidence_kind == "client_name" else evidence.evidence_kind
             if (client.source_client_id, field) in normalized_changes:
@@ -450,25 +472,28 @@ def create_snapshot_revision(
         session.add(ProductSnapshotState(snapshot_id=child.snapshot_id, product_id=state.product_id, source_status=state.source_status))
 
     for (source_client_id, field), value in normalized_changes.items():
+        if value is None or value == "":
+            continue
         observation = observation_by_client[source_client_id]
-        if field == "note" and value:
-            excerpt = str(value)
-            session.add(
-                EvidenceItem(
-                    profile_id=profiles_by_source[source_client_id].profile_id,
-                    source_observation_id=observation.observation_id,
-                    data_mode="synthetic",
-                    evidence_kind="note",
-                    exact_excerpt=excerpt,
-                    locator=f"correction:{source_client_id}:note",
-                    as_of_date=date_value,
-                    observed_at=now,
-                    link_status="verified",
-                    link_basis="confirmed synthetic correction",
-                    excerpt_sha256=hashlib.sha256(excerpt.encode("utf-8")).hexdigest(),
-                    metadata_json={"fact_value": excerpt},
-                )
+        evidence_kind = "client_name" if field == "display_name" else field
+        fact_value: Any = _optional_int(value) if field == "employee_count" else str(value)
+        excerpt = str(fact_value)
+        session.add(
+            EvidenceItem(
+                profile_id=profiles_by_source[source_client_id].profile_id,
+                source_observation_id=observation.observation_id,
+                data_mode="synthetic",
+                evidence_kind=evidence_kind,
+                exact_excerpt=excerpt,
+                locator=f"correction:{source_client_id}:{field}",
+                as_of_date=date_value,
+                observed_at=now,
+                link_status="verified",
+                link_basis="confirmed synthetic correction",
+                excerpt_sha256=hashlib.sha256(excerpt.encode("utf-8")).hexdigest(),
+                metadata_json={"fact_value": fact_value},
             )
+        )
     child.change_set_json["changed_entities"] = _changed_entities(normalized_changes)
     session.add(child)
     session.flush()
@@ -697,47 +722,69 @@ def _parse_bank_product_context(value: Any) -> list[str]:
     if not value:
         return []
     text = " ".join(str(value).casefold().replace("ё", "е").split())
-    tokens: list[str] = []
-    for item in load_product_catalog():
-        if item.get("kind") != "bank":
-            continue
+    matches: list[tuple[int, int, dict[str, Any]]] = []
+    catalog = [item for item in load_product_catalog() if item.get("kind") == "bank"]
+    for item in catalog:
         labels = (item.get("name", ""), item.get("source_label", ""), *item.get("aliases", []))
-        matched = False
         for label in labels:
             key = " ".join(str(label).casefold().replace("ё", "е").split())
-            if key and re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", text):
-                matched = True
-                break
-        if matched:
-            if item["code"] not in tokens:
-                tokens.append(item["code"])
-            if item["code"] == "BANK-CONTEXT-SETTLEMENT" and "synthetic-settlement-account" not in tokens:
-                tokens.append("synthetic-settlement-account")
+            if not key:
+                continue
+            for match in re.finditer(r"(?<!\w)" + re.escape(key) + r"(?!\w)", text):
+                matches.append((match.start(), match.end(), item))
+    matches.sort(key=lambda entry: (-(entry[1] - entry[0]), entry[0]))
+    selected_spans: list[tuple[int, int]] = []
+    tokens: list[str] = []
+    for start, end, item in matches:
+        if any(start < existing_end and existing_start < end for existing_start, existing_end in selected_spans):
+            continue
+        selected_spans.append((start, end))
+        if item["code"] not in tokens:
+            tokens.append(item["code"])
+        if item["code"] == "BANK-CONTEXT-SETTLEMENT" and "synthetic-settlement-account" not in tokens:
+            tokens.append("synthetic-settlement-account")
     return tokens
+
+
+_PSB_NAME = re.compile(r"(?<!\w)псб(?!\w)")
+_OTHER_BANK_NAME = re.compile(
+    r"(?<!\w)(?:сбербанк\w*|сбер\w*|альфа-?банк\w*|альфа\w*|втб|тинькофф\w*|т-?банк\w*|газпромбанк\w*"
+    r"|райффайзен\w*|росбанк\w*|совкомбанк\w*|мкб|открыти\w*)(?!\w)"
+)
 
 
 def _bank_context_from_note(value: Any) -> list[str]:
     if not value:
         return []
-    text = " ".join(str(value).casefold().replace("ё", "е").split())
+    normalized = " ".join(str(value).casefold().replace("ё", "е").split())
     patterns = {
         "BANK-PAYROLL": r"(?<!\w)(?:зп|зарплатн\w*\s+проект\w*)(?!\w)",
         "BANK-LEASING": r"(?<!\w)лизинг\w*(?!\w)",
         "BANK-CONTEXT-SETTLEMENT": r"(?<!\w)(?:расч[её]тн\w*\s+сч[её]т\w*|рко|р/с)(?!\w)",
     }
-    in_progress = re.compile(r"перевод\w*|планир\w*|открыва\w*|заключа\w*|намерен\w*|хотят|будет")
+    in_progress = re.compile(r"перевод\w*|планир\w*|открыва\w*|заключа\w*|намерен\w*|хотят")
+    negative = re.compile(r"не\s+(?:нужен|нужна|нужно|требуется|планир\w*|использует\w*|перевод\w*)|отказ\w*")
     needs_psb = {"BANK-PAYROLL", "BANK-LEASING"}
     tokens: list[str] = []
-    for code, pattern in patterns.items():
-        for match in re.finditer(pattern, text):
-            window = text[max(0, match.start() - 45):match.end() + 45]
-            if in_progress.search(window):
+    for sentence in re.split(r"(?<=[.!?])\s+|;\s+|\n+", normalized):
+        for clause in re.split(r",\s+|\s+[—–]\s+", sentence):
+            clause = clause.strip()
+            if not clause or negative.search(clause) or in_progress.search(clause):
                 continue
-            if code in needs_psb and not re.search(r"(?<!\w)псб(?!\w)", window):
-                continue
-            if code not in tokens:
-                tokens.append(code)
-            break
+            banks = [(match.start(), match.end(), "psb") for match in _PSB_NAME.finditer(clause)]
+            banks.extend((match.start(), match.end(), "other") for match in _OTHER_BANK_NAME.finditer(clause))
+            for code, pattern in patterns.items():
+                for match in re.finditer(pattern, clause):
+                    if code in tokens:
+                        break
+                    center = (match.start() + match.end()) / 2
+                    nearest = min(banks, key=lambda bank: abs((bank[0] + bank[1]) / 2 - center), default=None)
+                    if nearest is not None and nearest[2] != "psb":
+                        continue
+                    if code in needs_psb and nearest is None:
+                        continue
+                    tokens.append(code)
+                    break
     return tokens
 
 

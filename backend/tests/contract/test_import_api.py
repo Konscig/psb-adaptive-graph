@@ -3,7 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.persistence.models import DataSnapshot, SystemEvent
+from app.persistence.models import ClientSnapshotProfile, DataSnapshot, EvidenceItem, SystemEvent
 
 
 def upload(client, *, dms_state="present", note=""):
@@ -252,6 +252,123 @@ def test_note_bank_context_is_extracted_only_for_explicit_current_use(api_client
     }
     profile2 = preview_and_confirm("Переводят ЗП в ПСБ", "note-context-progress")
     assert "bank_product_context" not in profile2.attributes_json
+
+
+def test_revision_creates_verified_evidence_for_changed_fields_and_clears_absent_dates(api_client, db_session):
+    from app.persistence.models import ClientProductState, Product, ProductSnapshotState
+    from sqlalchemy import select
+
+    preview = api_client.post(
+        "/api/v1/imports/preview",
+        headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000"},
+        files={"file": (
+            "clients.csv",
+            "Client ID,INN,Name,DMS,DMS Connected At,Employee Count,Note,Snapshot date\n"
+            "DEMO-001,DEMO-0000000000,First,present,2024-01-10,125,Исходная заметка,2026-11-30\n",
+            "text/csv",
+        )},
+    ).json()
+    assert preview["can_confirm"], preview["issues"]
+    snapshot = api_client.post(
+        "/api/v1/snapshots",
+        headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000", "Idempotency-Key": "revision-evidence-source"},
+        json={
+            "preview_id": preview["preview_id"],
+            "column_mapping": preview["proposed_mapping"],
+            "snapshot_date": "2026-11-30",
+            "accepted_warnings": preview["warnings"],
+            "demo_role": "administrator",
+        },
+    ).json()
+    revision = api_client.post(
+        f"/api/v1/snapshots/{snapshot['snapshot_id']}/revisions",
+        headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000", "Idempotency-Key": "revision-evidence-child"},
+        json={
+            "expected_source_version": snapshot["version"],
+            "changes": [
+                {"source_client_id": "DEMO-001", "field": "employee_count", "value": 999},
+                {"source_client_id": "DEMO-001", "field": "dms_state", "value": "absent"},
+            ],
+            "demo_role": "administrator",
+        },
+    )
+    assert revision.status_code == 201, revision.json()
+    child_id = revision.json()["snapshot_id"]
+    from uuid import UUID
+    profile = db_session.query(ClientSnapshotProfile).filter_by(snapshot_id=UUID(child_id)).one()
+    evidence = {
+        item.evidence_kind: item for item in db_session.query(EvidenceItem).filter_by(profile_id=profile.profile_id)
+    }
+    assert evidence["employee_count"].metadata_json["fact_value"] == 999
+    assert evidence["employee_count"].locator == "correction:DEMO-001:employee_count"
+    assert evidence["employee_count"].link_status == "verified"
+    assert evidence["dms_state"].metadata_json["fact_value"] == "absent"
+    product = db_session.scalar(select(Product).where(Product.code == "NBS-DMS"))
+    state = db_session.scalar(
+        select(ClientProductState).where(
+            ClientProductState.profile_id == profile.profile_id,
+            ClientProductState.product_id == product.product_id,
+        )
+    )
+    assert state.is_present is False and state.connected_at is None and state.disconnected_at is None
+
+    cards = api_client.post(
+        "/api/v1/card-runs",
+        headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000"},
+        json={"snapshot_id": child_id, "filters": {"product_codes": ["NBS-DMS"]}, "rules_version": "1"},
+    ).json()
+    card = api_client.get(f"/api/v1/cards/{cards['cards'][0]['card_id']}", headers={"host": "127.0.0.1"}).json()
+    facts = {fact["kind"]: fact for fact in card["card_payload"]["facts"]}
+    assert facts["employee_count"]["values"] == [999]
+    assert facts["dms_state"]["values"] == ["absent"]
+
+
+def test_revision_note_recomputes_bank_product_context(api_client, db_session):
+    from app.persistence.models import ClientSnapshotProfile
+    from uuid import UUID
+
+    preview = api_client.post(
+        "/api/v1/imports/preview",
+        headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000"},
+        files={"file": (
+            "clients.csv",
+            "Client ID,INN,Name,DMS,Note,Snapshot date\n"
+            "DEMO-001,DEMO-0000000000,First,absent,Без банковского контекста,2026-11-30\n",
+            "text/csv",
+        )},
+    ).json()
+    assert preview["can_confirm"], preview["issues"]
+    snapshot = api_client.post(
+        "/api/v1/snapshots",
+        headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000", "Idempotency-Key": "revision-context-source"},
+        json={
+            "preview_id": preview["preview_id"],
+            "column_mapping": preview["proposed_mapping"],
+            "snapshot_date": "2026-11-30",
+            "accepted_warnings": preview["warnings"],
+            "demo_role": "administrator",
+        },
+    ).json()
+    revision = api_client.post(
+        f"/api/v1/snapshots/{snapshot['snapshot_id']}/revisions",
+        headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000", "Idempotency-Key": "revision-context-child"},
+        json={
+            "expected_source_version": snapshot["version"],
+            "changes": [{"source_client_id": "DEMO-001", "field": "note", "value": "ЗП в ПСБ, базовое РКО"}],
+            "demo_role": "administrator",
+        },
+    )
+    assert revision.status_code == 201, revision.json()
+    child_id = revision.json()["snapshot_id"]
+    profile = db_session.query(ClientSnapshotProfile).filter_by(snapshot_id=UUID(child_id)).one()
+    assert set(profile.attributes_json["bank_product_context"]) == {
+        "BANK-PAYROLL", "BANK-CONTEXT-SETTLEMENT",
+    }
+    graph = api_client.get(
+        f"/api/v1/coverage/graph?snapshot_id={child_id}&product_code=BANK-PAYROLL",
+        headers={"host": "127.0.0.1"},
+    ).json()
+    assert graph["product_summaries"][0]["present"] == 1
 
 
 def test_revision_requires_an_explicit_disconnection_date(api_client, db_session):

@@ -70,6 +70,24 @@ def test_graph_records_model_selected_tool_and_validates_proposals(monkeypatch):
     assert len(result["summary"]) <= 280
 
 
+def test_finalize_does_not_retry_after_agent_unavailable(monkeypatch):
+    context = _context()
+    monkeypatch.setattr(company_agent.AgentContext, "load", lambda *args: context)
+    monkeypatch.setattr(company_agent, "execute_tool", lambda *_: {"facts": [], "verified_sources": [], "products": []})
+    calls = []
+
+    def fake_completion(messages, *, allow_tools=True, structured=False, available_tools=None):
+        calls.append((allow_tools, structured))
+        if structured:
+            raise company_agent.AgentUnavailable("provider is down")
+        return {"role": "assistant", "content": "not json", "tool_calls": []}
+
+    monkeypatch.setattr(company_agent, "_completion", fake_completion)
+    result = company_agent.run_company_agent(None, context.card)
+    assert result["status"] == "partial"
+    assert sum(1 for allow_tools, structured in calls if structured and not allow_tools) == 1
+
+
 def test_valid_first_model_json_skips_extra_completion(monkeypatch):
     context = _context()
     monkeypatch.setattr(company_agent.AgentContext, "load", lambda *args: context)
@@ -193,12 +211,71 @@ def test_confirmed_facts_have_human_labels_without_duplicate_statuses():
     ]
     facts, _ = company_agent._facts_and_sources(context, [])
     assert facts == [
+        {"label": "Название компании", "value": "Компания", "source_ids": []},
         {"label": "Город", "value": "Листоград", "source_ids": []},
+        {"label": "ДМС", "value": "подключён", "source_ids": []},
         {"label": "Численность сотрудников", "value": "143", "source_ids": []},
         {"label": "Регион", "value": "Северный", "source_ids": []},
         {"label": "Заметка менеджера", "value": "Готовы обсудить ДМС.", "source_ids": []},
     ]
     assert "нет записи о подключении" in company_agent._human_text("not_observed", context.catalog)
+
+
+def test_product_mentions_respect_clause_scope_and_negation():
+    from app.services.product_catalog import load_product_catalog
+    catalog = list(load_product_catalog())
+
+    assert company_agent._product_mentions(
+        "Действующий корпоративный ДМС по итогам встречи не подтверждён.", catalog,
+    )["NBS-DMS"] == "negative"
+    assert company_agent._product_mentions("ДМС ранее не оформляли.", catalog)["NBS-DMS"] == "negative"
+    assert company_agent._product_mentions("ДМС отсутствует.", catalog)["NBS-DMS"] == "negative"
+    mixed = company_agent._product_mentions("ДМС не приоритет, НС интересно.", catalog)
+    assert mixed["NBS-DMS"] == "negative" and mixed["NBS-NS"] == "positive"
+    mixed = company_agent._product_mentions("ДМС интересно, НС нет.", catalog)
+    assert mixed["NBS-DMS"] == "positive" and mixed["NBS-NS"] == "negative"
+    intent = company_agent._product_mentions(
+        "Корпоративный ДМС не оформляли, готовы рассмотреть расчёт на Q1 2027.", catalog,
+    )
+    assert intent["NBS-DMS"] == "positive"
+    neutral = company_agent._product_mentions(
+        "Все страховые договоры, включая прямой ДМС, сосредоточены в РЕСО.", catalog,
+    )
+    assert neutral["NBS-DMS"] == "unknown"
+
+
+def test_human_text_removes_duplicate_state_parenthetical():
+    from app.services.product_catalog import load_product_catalog
+    catalog = list(load_product_catalog())
+    assert company_agent._human_text("В срезе ДМС и НС не подключены (absent).", catalog) == "В срезе ДМС и НС не подключены."
+
+
+def test_direct_status_handles_aliases_and_does_not_match_plain_asset_words():
+    from app.services.product_catalog import load_product_catalog
+    catalog = list(load_product_catalog())
+    context = _context(states={"NBS-NS": {"state": "present"}, "BANK-PAYROLL": {"state": "absent"},
+                               "BANK-CONTEXT-SETTLEMENT": {"state": "not_observed"}})
+    context.catalog = catalog
+    assert company_agent._direct_status(context, "Есть ли у компании НС?") is not None
+    assert "НС" in company_agent._direct_status(context, "Есть ли у компании НС?")["summary"]
+    assert company_agent._direct_status(context, "Какой статус у зарплатного проекта?") is not None
+    assert company_agent._direct_status(context, "Есть ли расчётный счёт?") is not None
+    assert company_agent._direct_status(context, "Есть ли РКО?") is not None
+    assert company_agent._direct_status(context, "Есть ли у компании недвижимость?") is None
+
+
+def test_compare_does_not_match_missing_segment_or_activity():
+    client = {"client_id": "client-1", "source_client_id": "DEMO-001", "display_name": "Компания",
+              "segment": None, "activity_type": None, "product_states": {}}
+    peer_segment = {"client_id": "client-2", "source_client_id": "DEMO-002", "segment": None,
+                    "activity_type": "торговля", "product_states": {}}
+    peer_activity = {"client_id": "client-3", "source_client_id": "DEMO-003", "segment": "СБ",
+                     "activity_type": None, "product_states": {}}
+    card = SimpleNamespace(client_id="client-1", snapshot_id="snapshot-1", card_payload={})
+    context = SimpleNamespace(card=card, company=client, clients=[client, peer_segment, peer_activity],
+                              catalog=[{"code": "BANK-GUARANTEE", "name": "БГ", "kind": "bank", "category": "Банковские"}])
+    result = agent_tools.execute_tool(context, "compare_similar_companies", {"product_code": "BANK-GUARANTEE"})
+    assert result["comparable_count"] == 0
 
 
 def test_peer_comparison_exposes_state_breakdown_instead_of_treating_missing_as_absent():

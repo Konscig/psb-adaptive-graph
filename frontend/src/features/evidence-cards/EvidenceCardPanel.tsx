@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createCardRun, fetchCard, type CardRun, type EvidenceCard, type ProductState } from "../../api/cards";
 import type { DemoRole } from "../coverage/DemoRoleSwitcher";
 import { CardFeedbackForm } from "./CardFeedbackForm";
@@ -73,29 +73,49 @@ export function EvidenceCardPanel({
   const [selected, setSelected] = useState<EvidenceCard | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const requestSeq = useRef(0);
   const filterKey = useMemo(() => JSON.stringify(filters), [filters]);
 
-  useEffect(() => { setRun(null); setSelected(null); }, [snapshotId, filterKey]);
+  useEffect(() => {
+    requestSeq.current += 1;
+    setRun(null);
+    setSelected(null);
+    setLoading(false);
+    setError("");
+  }, [snapshotId, filterKey]);
 
   async function generate() {
+    const requestId = ++requestSeq.current;
     setLoading(true); setError("");
     try {
       const result = await createCardRun(snapshotId, filters, role);
-      setRun(result);
+      if (requestId !== requestSeq.current) return;
       const first = result.cards[0];
-      setSelected(first ? await fetchCard(first.card_id) : null);
+      const firstCard = first ? await fetchCard(first.card_id) : null;
+      if (requestId !== requestSeq.current) return;
+      setRun(result);
+      setSelected(firstCard);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Не удалось подготовить карточки");
-    } finally { setLoading(false); }
+      if (requestId === requestSeq.current) {
+        setError(reason instanceof Error ? reason.message : "Не удалось подготовить карточки");
+      }
+    } finally {
+      if (requestId === requestSeq.current) setLoading(false);
+    }
   }
 
   async function openCard(cardId: string) {
+    const requestId = ++requestSeq.current;
     setError("");
     try {
-      setSelected(await fetchCard(cardId));
+      const card = await fetchCard(cardId);
+      if (requestId !== requestSeq.current) return;
+      setSelected(card);
       recordInteraction("cards.opened", { demoRole: role, snapshotId, resourceId: cardId });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Не удалось открыть карточку");
+      if (requestId === requestSeq.current) {
+        setError(reason instanceof Error ? reason.message : "Не удалось открыть карточку");
+      }
     }
   }
 

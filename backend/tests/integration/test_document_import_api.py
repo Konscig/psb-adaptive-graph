@@ -114,8 +114,10 @@ def test_docx_free_excel_and_csv_save_equivalent_portfolio(api_client, db_sessio
     monkeypatch.setattr(document_import, "request_document_fields", provider)
     csv = ("client_id,client_name,employee_count,dms_state,dms_connected_at,snapshot_date\n"
            "DEMO-ABC,ООО «Вымысел»,125,present,2024-01-10,2025-09-30").encode()
-    for name, content in [("memo.docx", docx), ("free.xlsx", xlsx), ("standard.csv", csv)]:
-        response = _preview(api_client, name, content)
+    for name, content, options in [
+        ("memo.docx", docx, {}), ("free.xlsx", xlsx, {"extraction_mode": "document"}), ("standard.csv", csv, {}),
+    ]:
+        response = _preview(api_client, name, content, **options)
         assert response.status_code == 201, response.json()
         preview = response.json()
         assert preview["can_confirm"], preview["issues"]
@@ -220,6 +222,12 @@ def test_malformed_provider_response_cannot_create_preview(api_client, monkeypat
 def test_flexible_excel_keeps_manual_mapping_available(api_client, monkeypatch):
     workbook = _xlsx([["Номер", "Имя"], ["DEMO-ABC", "Компания «Вымысел»"]])
     monkeypatch.setattr(settings, "document_llm_enabled", False)
+    automatic = _preview(api_client, "free.xlsx", workbook)
+    assert automatic.status_code == 201
+    preview = automatic.json()
+    assert preview["can_confirm"] is False
+    assert "extraction_method" not in preview
+    assert any(issue["code"] == "REQUIRED_COLUMN_MISSING" for issue in preview["issues"])
     response = _preview(api_client, "free.xlsx", workbook, column_mapping='{"source_client_id":"Номер","client_name":"Имя"}')
     assert response.status_code == 201
     assert response.json()["can_confirm"]
@@ -303,6 +311,54 @@ def test_docx_vertical_card_links_all_parameter_rows_to_its_client(api_client, m
     assert preview["rows"][0]["ns_state"] == "absent"
     assert preview["rows"][0]["bank_product_context"] == "Зарплатный проект ПСБ, расчётный счёт"
     assert _confirm(api_client, preview).status_code == 201
+
+
+def test_docx_vertical_table_with_two_clients_does_not_mix_rows(api_client, monkeypatch):
+    content = _docx(table=[
+        ["Параметр", "Значение"],
+        ["ID клиента", "DEMO-AAA"],
+        ["Клиент", "Альфа"],
+        ["Численность", "100"],
+        ["ID клиента", "DEMO-BBB"],
+        ["Клиент", "Бета"],
+        ["Численность", "200"],
+    ])
+    _approve(monkeypatch, content)
+    result = _response([
+        _candidate("source_client_id", "DEMO-AAA", "таблица:1/строка:2/ячейка:2",
+                   label_locator="таблица:1/строка:2/ячейка:1"),
+        _candidate("client_name", "Альфа", "таблица:1/строка:3/ячейка:2",
+                   label_locator="таблица:1/строка:3/ячейка:1"),
+        _candidate("employee_count", "200", "таблица:1/строка:7/ячейка:2",
+                   label_locator="таблица:1/строка:7/ячейка:1"),
+    ])
+    monkeypatch.setattr(document_import, "request_document_fields", lambda _: (result, {}))
+    preview = _preview(api_client, "two-cards.docx", content).json()
+    assert preview["rows"][0]["source_client_id"] == "DEMO-AAA"
+    assert "employee_count" not in preview["rows"][0]
+    assert any(issue["code"] == "DOCUMENT_FIELD_UNVERIFIED" and issue["field"] == "employee_count"
+               for issue in preview["issues"])
+
+
+def test_docx_missing_labeled_field_gets_completeness_warning(api_client, monkeypatch):
+    content = _docx(table=[
+        ["Параметр", "Значение"],
+        ["ID клиента", "DEMO-ABC"],
+        ["Клиент", "Вымысел"],
+        ["Банковский контекст", "Зарплатный проект ПСБ, расчётный счёт"],
+    ])
+    _approve(monkeypatch, content)
+    result = _response([
+        _candidate("source_client_id", "DEMO-ABC", "таблица:1/строка:2/ячейка:2",
+                   label_locator="таблица:1/строка:2/ячейка:1"),
+        _candidate("client_name", "Вымысел", "таблица:1/строка:3/ячейка:2",
+                   label_locator="таблица:1/строка:3/ячейка:1"),
+    ])
+    monkeypatch.setattr(document_import, "request_document_fields", lambda _: (result, {}))
+    preview = _preview(api_client, "missing-field.docx", content).json()
+    assert "DOCUMENT_FIELD_NOT_EXTRACTED" in preview["warnings"]
+    warning = next(issue for issue in preview["issues"] if issue["code"] == "DOCUMENT_FIELD_NOT_EXTRACTED")
+    assert warning["field"] == "bank_product_context"
 
 
 def test_document_verifies_safe_provider_output_variants(api_client, monkeypatch):
@@ -448,7 +504,7 @@ def test_document_drops_archived_sheet_only_when_operative_instruction_supports_
              "quote": next(clause for clause in directive.split(". ") if clause.startswith("Для среза"))},
         ]
     monkeypatch.setattr(document_import, "request_document_fields", lambda _: (result, {}))
-    preview = _preview(api_client, "register.xlsx", content).json()
+    preview = _preview(api_client, "register.xlsx", content, extraction_mode="document").json()
     assert preview["can_confirm"], preview["issues"]
     if use_current:
         assert preview["rows"][0]["employee_count"] == "90"
@@ -475,7 +531,7 @@ def test_false_exclusion_cannot_hide_an_omitted_register(api_client, monkeypatch
         {"sheet": "Реестр", "role": "exclude", "locator": "лист:Оговорки!A1", "quote": directive},
     ]}
     monkeypatch.setattr(document_import, "request_document_fields", lambda _: (result, {}))
-    preview = _preview(api_client, "register.xlsx", content).json()
+    preview = _preview(api_client, "register.xlsx", content, extraction_mode="document").json()
     assert not preview["can_confirm"]
     assert "DOCUMENT_SOURCE_EXCLUDED" not in preview["warnings"]
     assert "DOCUMENT_REGISTER_ROW_MISSING" in {issue["code"] for issue in preview["issues"]}

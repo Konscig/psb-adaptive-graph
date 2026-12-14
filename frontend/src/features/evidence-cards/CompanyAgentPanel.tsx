@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { analyzeCard, chatWithAgent, fetchAgentRun, fetchAgentRuns, type AgentAnswer, type AgentRunDetail, type AgentRunSummary, type ProductState } from "../../api/cards";
 
 type Message = { role: "user" | "assistant"; content: string; result?: AgentAnswer };
@@ -45,10 +45,17 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
   const [messages, setMessages] = useState<Message[]>([]);
   const [runs, setRuns] = useState<AgentRunSummary[]>([]);
   const [openedRun, setOpenedRun] = useState<AgentRunDetail | null>(null);
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
+  const openRunSeq = useRef(0);
+  const initialVersion = initial?.agent_version;
+  const initialRunId = initial?.run_id;
+  const initialStatus = initial?.status;
 
   useEffect(() => {
     let active = true;
-    const saved = initial?.agent_version === "6" && initial.status === "succeeded" ? initial : undefined;
+    const currentInitial = initialRef.current;
+    const saved = currentInitial?.agent_version === "7" && currentInitial.status === "succeeded" ? currentInitial : undefined;
     setAnalysis(saved); setMessages([]); setOpenedRun(null); setError("");
     void fetchAgentRuns(cardId).then((value) => { if (active) setRuns(value.items); }).catch(() => { if (active) setRuns([]); });
     if (!saved) {
@@ -58,7 +65,7 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
         .finally(() => { if (active) setLoading(false); });
     } else setLoading(false);
     return () => { active = false; };
-  }, [cardId, initial]);
+  }, [cardId, initialVersion, initialRunId, initialStatus]);
 
   async function retry() {
     setLoading(true); setError("");
@@ -82,9 +89,16 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
   }
 
   async function openRun(runId: string) {
+    const requestId = ++openRunSeq.current;
     if (openedRun?.run_id === runId) { setOpenedRun(null); return; }
-    try { setOpenedRun(await fetchAgentRun(cardId, runId)); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Не удалось открыть трассу"); }
+    try {
+      const run = await fetchAgentRun(cardId, runId);
+      if (requestId === openRunSeq.current) setOpenedRun(run);
+    } catch (reason) {
+      if (requestId === openRunSeq.current) {
+        setError(reason instanceof Error ? reason.message : "Не удалось открыть трассу");
+      }
+    }
   }
 
   return <section className="company-agent-panel" aria-labelledby="company-agent-title">

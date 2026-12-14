@@ -204,8 +204,13 @@ def execute_tool(context: AgentContext, name: str, arguments: dict[str, Any] | N
         if catalog_item is None:
             raise ValueError("Продукта нет в каталоге")
         if name == "compare_similar_companies":
-            peers = [item for item in context.clients if item["client_id"] != context.card.client_id and
-                     (item.get("segment") == company.get("segment") or item.get("activity_type") == company.get("activity_type"))]
+            peers = [
+                item for item in context.clients
+                if item["client_id"] != context.card.client_id and (
+                    (company.get("segment") and item.get("segment") == company.get("segment"))
+                    or (company.get("activity_type") and item.get("activity_type") == company.get("activity_type"))
+                )
+            ]
             state_counts = {state: 0 for state in ("present", "absent", "disconnected", "unknown", "not_observed")}
             present = []
             for item in peers:

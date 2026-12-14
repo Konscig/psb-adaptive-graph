@@ -1,10 +1,12 @@
 """Verify LLM candidates before passing canonical rows to import preview."""
 
 import string
+import time
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from hashlib import sha256
 
+from app.services import document_llm_provider
 from app.services.document_context import find_entity_references, find_sheet_policy, source_excerpt
 from app.services.document_fragments import Fragment, client_ids, read_fragments
 from app.services.document_llm_provider import request_document_fields
@@ -71,10 +73,18 @@ def extract_document_rows(suffix: str, content: bytes) -> DocumentRows:
     requests = document_payloads(fragments, tuple(_ALIASES), settings.document_llm_max_requests)
     responses = []
     runs = []
-    for payload, allowed in requests:
-        result, provenance = request_document_fields(payload)
-        responses.append((result, allowed))
-        runs.append(provenance)
+    deadline_token = document_llm_provider.llm_deadline.set(
+        time.monotonic() + settings.document_llm_total_timeout_seconds
+    )
+    try:
+        for payload, allowed in requests:
+            if document_llm_provider.deadline_exceeded():
+                raise UploadParseError("DOCUMENT_LLM_UNAVAILABLE", "Модель извлечения недоступна. Повторите загрузку позже")
+            result, provenance = request_document_fields(payload)
+            responses.append((result, allowed))
+            runs.append(provenance)
+    finally:
+        document_llm_provider.llm_deadline.reset(deadline_token)
     rows, sources, date_sources = _verify_response(responses, fragments, issues)
     provenance = {**runs[0], "requests": len(runs)}
     for name in ("prompt_tokens_reported", "prompt_tokens_estimate", "fragment_tokens_estimate"):
@@ -285,10 +295,23 @@ def _verify_response(responses, fragments: list[Fragment], issues: list) -> tupl
                                  "В строке извлечения нет однозначной ссылки на ID клиента"))
         scopes = next(iter(anchors.values())) if len(anchors) == 1 else set()
         if len(anchors) == 1:
+            id_labels = {_normalize_header(alias) for alias in _ALIASES["source_client_id"]} | {
+                _normalize_header(label) for label in ("id", "идентификатор", "идентификатор клиента", "клиент")
+            }
             for table_fragments in fragments_by_table.values():
                 if len({fragment.column for fragment in table_fragments}) > 2:
                     continue
                 if any(fragment.scope in references for fragment in table_fragments):
+                    continue
+                rows_by_row: dict[int, dict[int, str]] = defaultdict(dict)
+                for fragment in table_fragments:
+                    rows_by_row[fragment.row][fragment.column] = fragment.text
+                identity_ids: set[str] = set()
+                for cells in rows_by_row.values():
+                    columns = sorted(cells)
+                    if len(columns) == 2 and _normalize_header(cells[columns[0]]) in id_labels:
+                        identity_ids.update(client_ids(cells[columns[1]]))
+                if len(identity_ids) > 1:
                     continue
                 authorized_row = any(fragment.scope in scopes for fragment in table_fragments)
                 labeled_card = any(
@@ -303,6 +326,36 @@ def _verify_response(responses, fragments: list[Fragment], issues: list) -> tupl
         sources.append(evidence)
     if not rows:
         issues.append(_issue("DOCUMENT_NO_ROWS", "error", None, "", "В документе не найдено строк клиентов"))
+
+    if len(rows) == 1:
+        field_by_label = {
+            _normalize_header(alias): field
+            for field, aliases in _ALIASES.items() for alias in aliases
+        }
+        expected_fields: dict[str, str] = {}
+        for table_fragments in fragments_by_table.values():
+            if len({fragment.column for fragment in table_fragments}) > 2:
+                continue
+            if any(fragment.scope in references for fragment in table_fragments):
+                continue
+            for fragment in table_fragments:
+                if fragment.column != 1:
+                    continue
+                field = field_by_label.get(_normalize_header(fragment.text))
+                if not field or field in {"source_client_id", "client_name", "snapshot_date"}:
+                    continue
+                same_row_values = [
+                    other for other in table_fragments
+                    if other.row == fragment.row and other.column > fragment.column and other.text.strip()
+                ]
+                if same_row_values:
+                    expected_fields.setdefault(field, fragment.text)
+        for field, label in expected_fields.items():
+            if field not in rows[0]:
+                issues.append(_issue(
+                    "DOCUMENT_FIELD_NOT_EXTRACTED", "warning", 1, field,
+                    f"Поле «{label}» найдено в документе, но не извлечено моделью",
+                ))
 
     _check_register_coverage(fragments, references, rows, issues)
     values, _, variants = _resolve(date_candidates, by_locator, issues, None, None, selected=policy.selected)

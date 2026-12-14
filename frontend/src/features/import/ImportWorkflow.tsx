@@ -180,7 +180,7 @@ export function ImportWorkflow({ onSnapshotCreated }: { onSnapshotCreated?: (sna
               setConfirmed("");
             }}
           />
-          <small id="import-file-formats">CSV, TSV, XLSX, DOCX или PDF с текстовым слоем · до 10 МБ. Для извлечения моделью нужен файл из утверждённого демонабора.</small>
+          <small id="import-file-formats">CSV, TSV, XLSX, DOCX или PDF с текстовым слоем · до 10 МБ. Для свободного XLSX выберите извлечение моделью или сопоставьте колонки вручную.</small>
         </label>
         {file?.name.toLowerCase().endsWith(".xlsx") && (
           <label className="field">

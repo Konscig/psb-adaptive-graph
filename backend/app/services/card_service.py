@@ -29,7 +29,7 @@ from app.persistence.models import (
 from app.services.coverage_service import CoverageError, CoverageSelection, select_coverage_clients
 from app.services.event_service import record_event
 from app.services.product_catalog import load_product_catalog
-from app.services.product_recommendations import model_hypotheses, recommend_products
+from app.services.product_recommendations import recommend_products
 
 RULES_VERSION = "1"
 _RULES_VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$")
@@ -263,21 +263,6 @@ def _build_cards(
         client["source_client_id"]: recommend_products(client, peers, recommendation_codes)
         for client in candidate_clients
     }
-    model_questions = model_hypotheses([
-        {
-            "client_id": client["source_client_id"],
-            "product_code": item["product_code"],
-            "product_name": item["product_name"],
-            "segment": client.get("segment"),
-            "activity_type": client.get("activity_type"),
-            "current_state": item["current_state"],
-            "shared_products": item["shared_products"],
-            "peer_count": item["peer_count"],
-            "support_count": item["support_count"],
-        }
-        for client in candidate_clients
-        for item in recommendations_by_client[client["source_client_id"]][:2]
-    ])
     card_results: list[dict[str, Any]] = []
     for client in candidate_clients:
         profile = profiles_by_id[client["profile_id"]]
@@ -326,11 +311,6 @@ def _build_cards(
             if state["state"] in {"not_observed", "unknown"}:
                 gaps.append(f"product_state_{state['state']}:{code}")
         product_recommendations = recommendations_by_client[client["source_client_id"]]
-        for item in product_recommendations:
-            question = model_questions.get((client["source_client_id"], item["product_code"]))
-            if question:
-                item["model_question"] = question
-                item["model_name"] = "GigaChat"
         if not facts:
             gaps.append("verified_client_facts_not_available")
             questions.append("Какие подтверждённые сведения можно проверить до обсуждения продукта?")

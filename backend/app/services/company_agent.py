@@ -20,7 +20,7 @@ from app.services.agent_tools import AgentContext, execute_tool, tool_definition
 from app.services.product_catalog import load_product_catalog, product_guide
 from app.settings import settings
 
-AGENT_VERSION = "6"
+AGENT_VERSION = "7"
 MAX_TOOL_ROUNDS = 3
 
 
@@ -60,22 +60,28 @@ def _completion(messages: list[dict], *, allow_tools: bool = True, structured: b
         body["response_format"] = {"type": "json_object"}
     request = Request(endpoint, data=json.dumps(body, ensure_ascii=False).encode(), method="POST",
                       headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-    for attempt in range(3):
+    deadline = time.monotonic() + 120
+    max_attempts = 2
+    for attempt in range(max_attempts):
+        remaining = deadline - time.monotonic()
+        if remaining <= 1:
+            break
         try:
-            with build_opener(_NoRedirect()).open(request, timeout=60) as response:
+            with build_opener(_NoRedirect()).open(request, timeout=min(60.0, remaining)) as response:
                 data = response.read(300_001)
             if len(data) > 300_000:
                 raise ValueError("response too large")
             return json.loads(data)["choices"][0]["message"]
         except HTTPError as exc:
-            if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
+            if exc.code in {429, 500, 502, 503, 504} and attempt + 1 < max_attempts:
                 delay = exc.headers.get("Retry-After", "")
-                time.sleep(min(20, max(1, int(delay))) if delay.isdigit() else 2 ** (attempt + 1))
+                pause = min(20, max(1, int(delay))) if delay.isdigit() else 2 ** (attempt + 1)
+                time.sleep(min(pause, max(0, deadline - time.monotonic())))
                 continue
             raise AgentUnavailable("GigaChat сейчас недоступен для анализа") from exc
         except (OSError, HTTPException) as exc:
-            if attempt < 2:
-                time.sleep(2 ** (attempt + 1))
+            if attempt + 1 < max_attempts:
+                time.sleep(min(2 ** (attempt + 1), max(0, deadline - time.monotonic())))
                 continue
             raise AgentUnavailable("GigaChat сейчас недоступен для анализа") from exc
         except Exception as exc:
@@ -239,7 +245,10 @@ def _workflow(context: AgentContext, question: str | None, history: list[dict] |
                 response = _completion([*state["messages"], prompt, *tail], allow_tools=False, structured=True)
                 draft = _read_draft(str(response.get("content") or ""))
                 break
-            except (AgentUnavailable, ValidationError, ValueError, json.JSONDecodeError) as exc:
+            except AgentUnavailable as exc:
+                failure_reason = f"{type(exc).__name__}: {str(exc)[:180]}"
+                break
+            except (ValidationError, ValueError, json.JSONDecodeError) as exc:
                 failure_reason = f"{type(exc).__name__}: {str(exc)[:180]}"
                 continue
         if draft is None:
@@ -272,12 +281,13 @@ def _facts_and_sources(context: AgentContext, trace: list[dict]) -> tuple[list[d
     facts = []
     sources: dict[str, dict] = {}
     labels = {
-        "city": "Город", "region": "Регион", "activity_type": "Вид деятельности", "segment": "Сегмент",
-        "employee_count": "Численность сотрудников", "dms_connected_at": "ДМС подключён с",
-        "dms_disconnected_at": "ДМС отключён с", "ns_connected_at": "НС подключён с",
-        "ns_disconnected_at": "НС отключён с", "note": "Заметка менеджера",
-        "bank_product_context": "Банковский контекст", "warning": "Предупреждение", "risk": "Риск",
-        "concern": "Замечание", "restriction": "Ограничение",
+        "client_name": "Название компании", "inn": "ИНН", "city": "Город", "region": "Регион",
+        "activity_type": "Вид деятельности", "segment": "Сегмент",
+        "employee_count": "Численность сотрудников", "dms_state": "ДМС", "ns_state": "НС",
+        "dms_connected_at": "ДМС подключён с", "dms_disconnected_at": "ДМС отключён с",
+        "ns_connected_at": "НС подключён с", "ns_disconnected_at": "НС отключён с",
+        "note": "Заметка менеджера", "bank_product_context": "Банковский контекст",
+        "warning": "Предупреждение", "risk": "Риск", "concern": "Замечание", "restriction": "Ограничение",
     }
     state_text = {
         "present": "подключён", "absent": "не подключён", "disconnected": "отключён",
@@ -300,7 +310,7 @@ def _facts_and_sources(context: AgentContext, trace: list[dict]) -> tuple[list[d
             values.append(state_text.get(text.casefold(), text))
         limit = 220 if kind == "note" else 160
         facts.append({"label": labels[kind], "value": ", ".join(values)[:limit], "source_ids": ids})
-        if len(facts) == 8:
+        if len(facts) == 12:
             break
     for step in trace:
         for url in step.get("sources", []):
@@ -323,14 +333,34 @@ def _human_text(value: str, catalog: list[dict]) -> str:
                     "product_state": "состояние продукта"}
     for token, label in replacements.items():
         text = re.sub(r"\b" + re.escape(token) + r"\b", label, text, flags=re.IGNORECASE)
-    return text
+
+    def dedupe_state_parenthetical(match: re.Match[str]) -> str:
+        inner = match.group(1).casefold().replace("ё", "е")
+        before = text[max(0, match.start() - 50):match.start()].casefold().replace("ё", "е")
+        return "" if inner in before else match.group(0)
+
+    text = re.sub(
+        r"\s*\((подключён|подключен|не подключён|не подключен|отключён|отключен|статус не указан|нет записи о подключении)\)",
+        dedupe_state_parenthetical, text, flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s{2,}", " ", text).strip()
 
 
 _DATE_TOKEN = re.compile(r"\b(?:\d{4}-\d{2}-\d{2}|\d{2}[./]\d{2}[./]\d{4}|20\d{2})\b")
-_NEGATIVE_MENTION = re.compile(
-    r"(?:не\s+(?:востребован\w*|приоритет\w*|нужен|нужна|нужно|рассматрива\w*|готов\w*|планир\w*|интерес\w*)"
-    r"|нет\s+интерес\w*|не\s+обсужда\w*)"
+_HARD_NEGATIVE_MENTION = re.compile(
+    r"(?:не\s+(?:востребован\w*|приоритет\w*|нужен|нужна|нужно|требуется|рассматрива\w*|готов\w*|интерес\w*|планир\w*|обсужда\w*)"
+    r"|нет\s+интерес\w*|не\s+обсужда\w*|отказ\w*)"
 )
+_UNCERTAIN_OR_ABSENT_MENTION = re.compile(
+    r"(?:не\s*(?:подтвержд\w*|оформл\w*|подключ\w*|обнаруж\w*|указан\w*|известн\w*|раскры\w*|найден\w*)"
+    r"|отсутств\w*|нет(?:\s|$|[.,;!?])|без\s+(?:полиса|договора|дмс|нс))"
+)
+_POSITIVE_INTENT = re.compile(
+    r"(?:готов\w*\s+(?:рассмотреть|обсудить)|запрос\w*|запросил\w*|открыт\w*\s+к|интерес\w*|котировк\w*|офер\w*"
+    r"|кандидат\w*\s+на|рассматрива\w*|хотят|предложен\w*|обсужда\w*|потребност\w*)"
+)
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|;\s+|\n+")
+_CLAUSE_BREAK = re.compile(r",\s+|\s+[—–]\s+")
 _PROPOSABLE_STATES = frozenset({"absent", "disconnected"})
 
 
@@ -378,30 +408,68 @@ def _product_patterns(item: dict[str, Any]) -> list[re.Pattern[str]]:
     return patterns
 
 
+def _split_spans(text: str, pattern: re.Pattern[str]) -> list[tuple[int, int]]:
+    spans = []
+    start = 0
+    for match in pattern.finditer(text):
+        if match.start() > start:
+            spans.append((start, match.start()))
+        start = match.end()
+    if start < len(text):
+        spans.append((start, len(text)))
+    return spans
+
+
+def _span_at(spans: list[tuple[int, int]], start: int, end: int) -> tuple[int, int]:
+    for span_start, span_end in spans:
+        if span_start <= start and end <= span_end:
+            return span_start, span_end
+    return start, end
+
+
 def _product_mentions(text: str, catalog: list[dict[str, Any]]) -> dict[str, str]:
     normalized = " ".join(text.casefold().replace("ё", "е").split())
-    mentions: dict[str, str] = {}
+    sentences = _split_spans(normalized, _SENTENCE_BREAK)
+    all_spans: dict[str, list[tuple[int, int]]] = {}
     for item in catalog:
         spans: list[tuple[int, int]] = []
         for pattern in _product_patterns(item):
             spans.extend((match.start(), match.end()) for match in pattern.finditer(normalized))
-        if not spans:
+        if spans:
+            all_spans[item["code"]] = sorted(set(spans))
+
+    def codes_in_sentence(sentence: tuple[int, int]) -> set[str]:
+        start, end = sentence
+        return {
+            code for code, item_spans in all_spans.items()
+            if any(start <= item_start < end for item_start, _ in item_spans)
+        }
+
+    mentions: dict[str, str] = {}
+    for item in catalog:
+        code = item["code"]
+        if code not in all_spans:
             continue
         negative = False
         positive = False
-        for start, end in spans:
-            left = max((normalized.rfind(mark, 0, start) for mark in (". ", "! ", "? ", "; ", "\n")), default=-1)
-            right_candidates = [
-                position for mark in (". ", "! ", "? ", "; ", "\n")
-                if (position := normalized.find(mark, end)) >= 0
-            ]
-            right = min(right_candidates) if right_candidates else len(normalized)
-            window = normalized[left + 1:right + 1]
-            if _NEGATIVE_MENTION.search(window):
+        for start, end in all_spans[code]:
+            sentence = _span_at(sentences, start, end)
+            sentence_text = normalized[sentence[0]:sentence[1]]
+            clauses = [(sentence[0] + a, sentence[0] + b) for a, b in _split_spans(sentence_text, _CLAUSE_BREAK)]
+            clause_start, clause_end = _span_at(clauses, start, end)
+            clause_text = normalized[clause_start:clause_end]
+            has_hard_negative = bool(_HARD_NEGATIVE_MENTION.search(clause_text))
+            has_uncertain = bool(_UNCERTAIN_OR_ABSENT_MENTION.search(clause_text))
+            clause_positive = bool(_POSITIVE_INTENT.search(clause_text))
+            sentence_positive = bool(_POSITIVE_INTENT.search(sentence_text))
+            single_product = len(codes_in_sentence(sentence)) == 1
+            if has_hard_negative:
                 negative = True
-            else:
+            elif clause_positive or (sentence_positive and single_product):
                 positive = True
-        mentions[item["code"]] = "positive" if positive else "negative" if negative else "unknown"
+            elif has_uncertain:
+                negative = True
+        mentions[code] = "positive" if positive else "negative" if negative else "unknown"
     return mentions
 
 
@@ -409,10 +477,11 @@ def _note_sentence(text: str, code: str, catalog: list[dict[str, Any]]) -> str |
     item = next((product for product in catalog if product.get("code") == code), None)
     if item is None or not text:
         return None
-    patterns = _product_patterns(item)
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", " ".join(text.split())):
-        normalized = sentence.casefold().replace("ё", "е")
-        if any(pattern.search(normalized) for pattern in patterns) and not _NEGATIVE_MENTION.search(normalized):
+    for start, end in _split_spans(text, _SENTENCE_BREAK):
+        sentence = text[start:end].strip()
+        if not sentence:
+            continue
+        if _product_mentions(sentence, [item]).get(code) == "positive":
             return sentence.strip(" .;")
     return None
 
@@ -453,14 +522,9 @@ def load_catalog_aliases(item: dict[str, Any]) -> list[str]:
         aliases.append("лизинг")
     if item.get("code") == "BANK-CONTEXT-SETTLEMENT":
         aliases.extend(["расчетный счет", "расчётный счёт", "рко", "р/с"])
+    if item.get("code") == "BANK-GUARANTEE":
+        aliases.extend(["банковская гарантия", "банковскую гарантию", "банковской гарантии"])
     return aliases
-
-
-def _normalisation_text(context: AgentContext) -> str:
-    payload = context.card.card_payload or {}
-    chunks = [json.dumps(payload.get("facts", []), ensure_ascii=False),
-              json.dumps(payload.get("verified_sources", []), ensure_ascii=False)]
-    return " ".join(chunks)
 
 
 def _fallback_summary(facts: list[dict], proposals: list[dict]) -> str:
@@ -480,15 +544,21 @@ def _normalise(context: AgentContext, draft: AgentDraft, status: str, trace: lis
     states = context.company.get("product_states", {})
     payload = context.card.card_payload or {}
     catalog = list(load_product_catalog())
-    mentions = _product_mentions(_normalisation_text(context), catalog)
+    note_parts = [
+        str(value) for fact in payload.get("facts", []) if fact.get("kind") == "note"
+        for value in fact.get("values", []) if value
+    ]
+    if not note_parts:
+        note_parts = [
+            str(item.get("exact_excerpt")) for item in payload.get("verified_sources", [])
+            if item.get("kind") == "note" and item.get("exact_excerpt")
+        ]
+    note_text = " ".join(note_parts)
+    mentions = _product_mentions(note_text, catalog)
     recommendations = {
         item.get("product_code") for item in payload.get("product_recommendations", []) if isinstance(item, dict)
     }
     allowed_dates = _allowed_date_tokens(payload)
-    note_text = " ".join(
-        str(value) for fact in payload.get("facts", []) if fact.get("kind") == "note"
-        for value in fact.get("values", [])
-    )
     proposals = []
     seen = set()
     for item in draft.proposals:
@@ -568,7 +638,10 @@ def _normalise(context: AgentContext, draft: AgentDraft, status: str, trace: lis
     uncertainties = list(dict.fromkeys(_shorten_text(_human_text(item, context.catalog), 140)
                                     for item in draft.uncertainties))[:3]
     uncertainties = _filter_uncertainties(uncertainties, facts)
-    uncertainties = [item for item in uncertainties if not _has_invalid_product_count(item, allowed_counts)]
+    uncertainties = [
+        item for item in uncertainties
+        if not _has_invalid_product_count(item, allowed_counts) and not _has_unsupported_date(item, allowed_dates)
+    ]
     if not facts and "Подтверждённых фактов о компании нет." not in uncertainties:
         uncertainties = ["Подтверждённых фактов о компании нет.", *uncertainties][:3]
     summary = _shorten_text(_human_text(draft.summary, context.catalog), 280)
@@ -588,18 +661,36 @@ def _normalise(context: AgentContext, draft: AgentDraft, status: str, trace: lis
     return AgentResult.model_validate(result).model_dump(mode="json")
 
 
+_DIRECT_STATUS_TRIGGER = re.compile(
+    r"(?:подключ[её]н\w*\s+ли|есть\s+ли|какой\s+статус|статус\s+записи|использует\s+ли|пользуется\s+ли|подключен\w*\s+ли)"
+)
+_AMBIGUOUS_PRODUCT_NAMES = frozenset({"недвижимость", "связь", "забота", "атом"})
+
+
 def _direct_status(context: AgentContext, question: str) -> dict | None:
-    q = question.casefold().replace("ё", "е")
-    if not any(term in q for term in ("подключена ли", "подключен ли", "есть ли", "какой статус", "статус записи")):
+    q = " ".join(question.casefold().replace("ё", "е").split())
+    if not _DIRECT_STATUS_TRIGGER.search(q):
         return None
-    match = next((item for item in context.catalog if item["code"].casefold() in q or
-                  any(len(label) >= 2 and re.search(r"\b" + re.escape(label) + r"\b", q) for label in (
-                      str(item.get("name", "")).casefold().replace("ё", "е"),
-                      product_guide(item["code"])[0].casefold().replace("ё", "е")[:20]))), None)
-    if match is None and "гарант" in q:
-        match = next((item for item in context.catalog if item["code"] == "BANK-GUARANTEE"), None)
-    if match is None:
+    context_words = bool(re.search(r"страх|полис|договор|продукт|покрыт|программ|тариф|услуг|подключ", q))
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    for item in context.catalog:
+        best = 0
+        if re.search(r"(?<!\w)" + re.escape(item["code"].casefold()) + r"(?!\w)", q):
+            best = len(item["code"])
+        for pattern in _product_patterns(item):
+            match = pattern.search(q)
+            if match:
+                best = max(best, match.end() - match.start())
+        if not best:
+            continue
+        name_key = str(item.get("name", "")).casefold().replace("ё", "е").strip()
+        if name_key in _AMBIGUOUS_PRODUCT_NAMES and not context_words:
+            continue
+        candidates.append((best, item))
+    if not candidates:
         return None
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    match = candidates[0][1]
     _, event = _tool_event(context, "get_product_catalog_and_states", {}, "policy")
     state = context.company.get("product_states", {}).get(match["code"], {}).get("state", "not_observed")
     meaning = {"present": "В срезе указано подключение.", "absent": "В срезе явно указано, что продукт не подключён.",

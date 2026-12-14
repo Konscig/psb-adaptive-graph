@@ -65,9 +65,6 @@ _STATE_ALIASES = {
     "unknown": "unknown",
     "неизвестно": "unknown",
 }
-_FREE_XLSX_HEADER_ERRORS = {"HEADER_MISSING", "BLANK_HEADER", "DUPLICATE_HEADERS", "XLSX_HEADER_MISSING"}
-
-
 class ImportPreviewExpired(ValueError):
     """The temporary import preview has passed its 30-minute lifetime."""
 
@@ -185,17 +182,9 @@ def _structured_upload(
         raise UploadParseError("EXTRACTION_MAPPING_UNSUPPORTED", "Сопоставление колонок доступно только для табличного импорта")
     if mode == "document" or suffix in {"docx", "pdf"}:
         return None
-    flexible_xlsx = suffix == "xlsx" and mapping is None
-    try:
-        parsed = parse_upload(filename, content, max_upload_bytes=settings.max_upload_bytes,
-                              max_upload_rows=settings.max_upload_rows)
-    except UploadParseError as exc:
-        if flexible_xlsx and exc.code in _FREE_XLSX_HEADER_ERRORS:
-            return None
-        raise
-    if flexible_xlsx and not _REQUIRED <= propose_column_mapping(parsed.columns).keys():
-        return None
-    return parsed
+    return parse_upload(
+        filename, content, max_upload_bytes=settings.max_upload_bytes, max_upload_rows=settings.max_upload_rows,
+    )
 
 
 def get_import_preview(session: Session, preview_id: UUID | str, *, now: datetime | None = None) -> dict[str, object]:
