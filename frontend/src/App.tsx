@@ -1,69 +1,69 @@
 import { useState } from "react";
-import { ImportWorkflow } from "./features/import/ImportWorkflow";
-import { SnapshotRevisionPanel } from "./features/import/SnapshotRevisionPanel";
-import { CoverageDashboard } from "./features/coverage/CoverageDashboard";
+import { CoverageDashboard, type DashboardSection } from "./features/coverage/CoverageDashboard";
 import { DemoRoleSwitcher, type DemoRole } from "./features/coverage/DemoRoleSwitcher";
-import { JournalView } from "./features/journal/JournalView";
-import { recordInteraction } from "./features/journal/interactionEvents";
-import { ComparisonView } from "./features/comparisons/ComparisonView";
-import { PublicOrganizationsPage } from "./features/public-organizations/PublicOrganizationsPage";
 
-type DemoMode = "synthetic" | "public";
+const NAV_ITEMS: Array<{ id: DashboardSection; label: string; icon: string; adminOnly?: boolean }> = [
+  { id: "overview", label: "Портфель", icon: "◫" },
+  { id: "graph", label: "Граф компаний", icon: "◎" },
+  { id: "cards", label: "Карточки компаний", icon: "▤" },
+  { id: "history", label: "История версий", icon: "◷" },
+  { id: "export", label: "Экспорт", icon: "⇩" },
+  { id: "import", label: "Загрузить срез", icon: "+", adminOnly: true },
+];
+
+const SECTION_TITLES: Record<DashboardSection, string> = {
+  overview: "Портфель продуктов",
+  graph: "Граф компаний",
+  cards: "Карточки компаний",
+  history: "История версий",
+  export: "Экспорт данных",
+  import: "Загрузить срез",
+};
 
 export default function App() {
   const [role, setRole] = useState<DemoRole>("analysis");
-  const [mode, setMode] = useState<DemoMode>("synthetic");
-  const [showJournal, setShowJournal] = useState(false);
-
-  function changeMode(nextMode: DemoMode) {
-    setMode(nextMode);
-    setShowJournal(false);
-    recordInteraction(nextMode === "public" ? "public.mode_selected" : "ui.mode_selected", {
-      demoRole: role,
-      dataMode: nextMode,
-    });
-  }
-
-  function changeRole(nextRole: DemoRole) {
-    setRole(nextRole);
-    recordInteraction("ui.role_changed", { demoRole: nextRole });
-  }
+  const [section, setSection] = useState<DashboardSection>("overview");
+  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || role === "administrator");
 
   return (
-    <main className="app-shell">
-      <header className="app-header">
-        <p className="eyebrow">Локальная демонстрация · {mode === "public" ? "публичные факты" : "синтетический режим"}</p>
-        <h1>Анализ наполненности ДМС</h1>
-        <p className="lead">
-          {mode === "public"
-            ? "Просматривайте заранее подготовленные публичные сведения с источниками и пробелами."
-            : "Подготовьте версию синтетического портфеля, проверьте её и сохраните пакет корректировок без изменения исходных данных."}
-        </p>
-      </header>
-      <div className="workspace-stack">
-        <nav className="mode-switcher" aria-label="Выбор режима данных">
-          <button type="button" aria-pressed={mode === "synthetic"} onClick={() => changeMode("synthetic")}>Синтетический портфель</button>
-          <button type="button" aria-pressed={mode === "public"} onClick={() => changeMode("public")}>Публичные факты</button>
-        </nav>
-        {mode === "public" ? (
-          <PublicOrganizationsPage demoRole={role} />
-        ) : (
-          <>
-            <DemoRoleSwitcher role={role} onChange={changeRole} />
-            <button type="button" className="button button-secondary journal-toggle" aria-expanded={showJournal} onClick={() => setShowJournal((current) => !current)}>
-              Журнал событий
+    <main className="app-shell workspace-shell">
+      <aside className="workspace-sidebar">
+        <div className="workspace-brand" aria-label="PSB Adaptive Graph">
+          <span className="workspace-brand-mark">P</span>
+          <span><strong>PSB</strong><small>Adaptive Graph</small></span>
+        </div>
+        <div className="workspace-sidebar-caption">Рабочее пространство</div>
+        <nav className="workspace-nav" aria-label="Разделы проекта">
+          {visibleItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`workspace-nav-item${section === item.id ? " is-active" : ""}`}
+              aria-current={section === item.id ? "page" : undefined}
+              onClick={() => setSection(item.id)}
+            >
+              <span className="workspace-nav-icon" aria-hidden="true">{item.icon}</span>
+              <span>{item.label}</span>
             </button>
-            {showJournal && <JournalView />}
-            <CoverageDashboard role={role} />
-            <ComparisonView role={role} />
-            {role === "administrator" && (
-              <>
-                <ImportWorkflow />
-                <SnapshotRevisionPanel />
-              </>
-            )}
-          </>
-        )}
+          ))}
+        </nav>
+        <div className="workspace-sidebar-footer">
+          <DemoRoleSwitcher role={role} onChange={setRole} />
+          <p>Локальный прототип · данные синтетические</p>
+        </div>
+      </aside>
+      <div className="workspace-main-column">
+        <header className="app-header workspace-topbar">
+          <div>
+            <p className="eyebrow">ПСБ · демо-стенд</p>
+            <h1>{SECTION_TITLES[section]}</h1>
+            <p className="workspace-topbar-context">Один срез компаний · выбранные банковские и небанковские продукты</p>
+          </div>
+          <span className="data-badge">СИНТЕТИЧЕСКИЕ ДАННЫЕ</span>
+        </header>
+        <div className="workspace-content">
+          <CoverageDashboard role={role} section={section} onNavigate={(nextSection) => setSection(nextSection)} />
+        </div>
       </div>
     </main>
   );

@@ -507,13 +507,24 @@ def test_provider_accepts_total_input_over_the_system_prompt_budget(monkeypatch)
     monkeypatch.setattr(document_llm_provider, "system_prompt_tokens", lambda: 400)
     monkeypatch.setattr(document_llm_provider, "fragment_tokens", lambda _: 2_800)
     monkeypatch.setenv("LLM_API_KEY", "synthetic-test-key")
+    monkeypatch.setattr(settings, "document_llm_endpoint", "https://foundation-models.api.cloud.ru/v1/chat/completions")
+    monkeypatch.setattr(settings, "document_llm_model", "GigaChat/GigaChat-4-708B-A41")
+    captured = {}
 
     class Opener:
         def open(self, request, timeout):
+            captured["url"] = request.full_url
+            captured["authorization"] = request.get_header("Authorization")
+            captured["body"] = json.loads(request.data)
             return BytesIO(json.dumps(response).encode())
 
     monkeypatch.setattr(document_llm_provider, "build_opener", lambda _: Opener())
     _, provenance = document_llm_provider.request_document_fields("{}")
+    assert captured["url"] == settings.document_llm_endpoint
+    assert captured["authorization"] == "Bearer synthetic-test-key"
+    assert captured["body"]["model"] == "GigaChat/GigaChat-4-708B-A41"
+    assert provenance["endpoint"] == settings.document_llm_endpoint
+    assert provenance["model"] == "GigaChat/GigaChat-4-708B-A41"
     assert provenance["prompt_tokens_reported"] == 3_200
     assert provenance["system_prompt_tokens"] == 400
     assert provenance["fragment_tokens_estimate"] == 2_800

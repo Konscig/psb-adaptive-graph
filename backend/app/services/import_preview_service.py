@@ -9,16 +9,17 @@ from sqlalchemy import select
 
 from app.persistence.models.imports import ImportPreview, ImportReport
 from app.services.import_parser import ParsedUpload, UploadParseError, parse_upload
+from app.services.product_catalog import resolve_catalog_product
 from app.settings import settings
 
 _MAX_ISSUES = 500
 _ALIASES: dict[str, tuple[str, ...]] = {
-    "source_client_id": ("client id", "client_id", "source client id", "source_client_id", "id клиента", "код клиента", 'Клиент'),
+    "source_client_id": ("client id", "client_id", "source client id", "source_client_id", "id клиента", "код клиента", "ID клиента", "Клиент"),
     "inn": ("inn", "инн"),
-    "client_name": ("name", "client name", "client_name", "company", "наименование", "название", "компания"),
-    "region": ("region", "регион"),
-    "segment": ("segment", "сегмент"),
-    "city": ("city", "город"),
+    "client_name": ("name", "client name", "client_name", "company", "наименование", "название", "компания", "Название клиента", "Название компании"),
+    "region": ("region", "регион", "Региональные центры", "Региональный центр"),
+    "segment": ("segment", "сегмент", "сегмент клиента"),
+    "city": ("city", "город", "город клиента"),
     "activity_type": ("activity type", "activity_type", "вид деятельности", "оквэд"),
     "employee_count": ("employee count", "employee_count", "численность", "количество сотрудников"),
     "dms_state": ("dms", "dms state", "dms_state", "дмс", "статус дмс"),
@@ -27,7 +28,17 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "dms_disconnected_at": ("dms disconnected at", "dms_disconnected_at", "дмс отключен с"),
     "ns_connected_at": ("ns connected at", "ns_connected_at", "нс подключен с"),
     "ns_disconnected_at": ("ns disconnected at", "ns_disconnected_at", "нс отключен с"),
-    "snapshot_date": ("snapshot date", "snapshot_date", "дата среза"),
+    "nbs_product": ("nbs product", "nbs_product", "нбс", "продукт нбс", "небанковский продукт"),
+    "nbs_subtype": ("nbs subtype", "nbs_subtype", "подтип нбс", "тип нбс"),
+    "nbs_state": ("nbs state", "nbs_state", "статус нбс", "состояние нбс", "флаг продукта на клиенте"),
+    "bank_product": ("bank product", "bank_product", "банковский продукт", "банковские продукты"),
+    "bank_product_state": ("bank product state", "bank_product_state", "статус банковского продукта", "состояние банковского продукта"),
+    "bank_product_present": ("bank product present", "bank_product_present", "флаг банковского продукта на клиенте", "наличие банковского продукта"),
+    "connected_at": ("connected at", "connected_at", "дата подключения продукта", "дата подключения"),
+    "disconnected_at": ("disconnected at", "disconnected_at", "дата отключения продукта", "дата отключения"),
+    "is_active": ("is active", "is_active", "флаг активности клиента", "активность клиента"),
+    "holding_flag": ("holding flag", "holding_flag", "флаг холдинга", "холдинг"),
+    "snapshot_date": ("snapshot date", "snapshot_date", "дата среза", "дата"),
     "note": ("note", "notes", "заметка", "заметки"),
 }
 _REQUIRED = frozenset({"source_client_id", "client_name"})
@@ -35,9 +46,19 @@ _STATE_ALIASES = {
     "present": "present",
     "есть": "present",
     "подключен": "present",
+    "подключено": "present",
+    "действует": "present",
+    "да": "present",
+    "yes": "present",
+    "true": "present",
     "absent": "absent",
     "нет": "absent",
     "не подключен": "absent",
+    "отсутствует": "absent",
+    "не найден": "absent",
+    "нет": "absent",
+    "no": "absent",
+    "false": "absent",
     "disconnected": "disconnected",
     "отключен": "disconnected",
     "unknown": "unknown",
@@ -263,7 +284,26 @@ def _validate_rows(
                 else:
                     row[target] = normalized
 
-        for target in ("dms_connected_at", "dms_disconnected_at", "ns_connected_at", "ns_disconnected_at"):
+        for target in ("nbs_state", "bank_product_state", "bank_product_present"):
+            if target not in mapping:
+                continue
+            value = row.get(target)
+            normalized = _STATE_ALIASES.get(_normalize_header(value or ""))
+            if normalized is None:
+                row[target] = "unknown"
+                issues.append(_issue("PRODUCT_STATE_UNKNOWN", "warning", number, target, "Состояние продукта не указано или неизвестно; это не означает отсутствие продукта"))
+            else:
+                row[target] = normalized
+
+        for kind, name_field, subtype_field in (("nbs", "nbs_product", "nbs_subtype"), ("bank", "bank_product", None)):
+            name = row.get(name_field)
+            if not name:
+                continue
+            subtype = row.get(subtype_field) if subtype_field else None
+            if resolve_catalog_product(kind, name, subtype) is None:
+                issues.append(_issue("PRODUCT_NOT_IN_CATALOG", "error", number, name_field, f"Продукт «{name}» отсутствует в каталоге schema.xlsx"))
+
+        for target in ("dms_connected_at", "dms_disconnected_at", "ns_connected_at", "ns_disconnected_at", "connected_at", "disconnected_at"):
             if target not in mapping or not row.get(target):
                 continue
             parsed_date = _parse_date(row[target])

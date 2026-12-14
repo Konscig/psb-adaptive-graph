@@ -11,14 +11,15 @@ const EMPTY_FACETS: SnapshotFacets = {
   city: [],
   activity_type: [],
   context_products: [],
+  products: [],
 };
 
 function describeState(state: string) {
   return ({
     present: "Есть",
-    absent: "Не обнаружен",
+    absent: "Не подключён",
     disconnected: "Отключён",
-    unknown: "Неизвестно",
+    unknown: "Статус не указан",
   } as Record<string, string>)[state] ?? state;
 }
 

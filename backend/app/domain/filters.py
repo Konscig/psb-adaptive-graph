@@ -13,6 +13,7 @@ FILTER_FIELDS = {
     "is_active",
     "dms_states",
     "context_products",
+    "product_codes",
     "employee_count",
     "match_unknown_attributes",
 }
@@ -74,6 +75,13 @@ def canonicalize_filters(raw_filters: dict[str, Any] | None = None) -> dict[str,
     )
     if normalized_context:
         result["context_products"] = normalized_context
+
+    product_codes = raw_filters.get("product_codes") or []
+    if not isinstance(product_codes, list) or any(not isinstance(code, str) or not code.strip() for code in product_codes):
+        raise FilterValidationError("INVALID_FILTERS", "product_codes must be a list of product codes")
+    normalized_codes = sorted({code.strip() for code in product_codes})
+    if normalized_codes:
+        result["product_codes"] = normalized_codes
 
     employee_count = raw_filters.get("employee_count")
     if employee_count is not None:

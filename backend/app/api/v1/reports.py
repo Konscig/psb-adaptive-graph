@@ -29,6 +29,7 @@ def create_report_route(request: ReportCreateRequest, session: Session = Depends
             output_format=request.format,
             selected_fields=request.selected_fields,
             demo_role=request.demo_role,
+            company_fields=request.company_fields,
         )
     except (ReportServiceError, CoverageError, FilterValidationError) as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc

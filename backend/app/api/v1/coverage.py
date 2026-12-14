@@ -5,11 +5,12 @@ import time
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.filters import FilterValidationError
 from app.persistence.database import get_session
-from app.persistence.models import DataSnapshot
+from app.persistence.models import DataSnapshot, Product
 from app.services.event_service import record_event
 from app.services.coverage_service import (
     GROUP_FIELDS,
@@ -42,6 +43,7 @@ def coverage_graph(
     employees_min: int | None = Query(default=None, ge=0),
     employees_max: int | None = Query(default=None, ge=0),
     match_unknown_attributes: bool = Query(default=False),
+    product_code: list[str] | None = Query(default=None),
     group_by: Literal["region", "regional_center", "segment", "city", "activity_type"] = "region",
     level: Literal["groups", "clients"] = "groups",
     group: str | None = Query(default=None, max_length=240),
@@ -59,6 +61,7 @@ def coverage_graph(
         employees_min=employees_min,
         employees_max=employees_max,
         match_unknown_attributes=match_unknown_attributes,
+        product_code=product_code,
     )
     operation_id = uuid4()
     started_at = time.monotonic()
@@ -97,26 +100,69 @@ def coverage_graph(
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
 
     aggregates = aggregate_clients(selection.clients, group_by=group_by)
-    group_nodes: dict[str, dict[str, object]] = {}
-    group_field = GROUP_FIELDS[group_by]
-    for aggregate in aggregates:
-        label = str(aggregate["group"])
-        group_nodes[label] = {
-            "id": f"group:{_slug(label)}",
-            "type": "group",
-            "label": label,
-            **{key: aggregate[key] for key in ("present", "absent", "disconnected", "unknown", "total")},
+    selected_codes = selection.applied_filters.get("product_codes") or ["NBS-DMS"]
+    selected_products = list(
+        session.scalars(select(Product).where(Product.code.in_(selected_codes)).order_by(Product.product_kind, Product.name))
+    )
+    product_summaries = [_product_summary(product, selection.clients) for product in selected_products]
+    product_nodes = [
+        {
+            "id": f"product:{product.code}",
+            "type": "product",
+            "code": product.code,
+            "kind": product.product_kind,
+            "category": (product.metadata_json or {}).get("category"),
+            "label": product.name,
+            **{key: summary[key] for key in ("total", "present", "absent", "disconnected", "unknown", "not_observed", "observed_count", "known_count", "share")},
+            "data_mode": "synthetic",
         }
-
-    dms_node = {"id": "product:NBS-DMS", "type": "product", "label": "ДМС", "data_mode": "synthetic"}
+        for product, summary in zip(selected_products, product_summaries, strict=True)
+    ]
     if level == "groups":
-        nodes: list[dict[str, object]] = list(group_nodes.values()) + [dms_node]
-        edges: list[dict[str, object]] = []
+        group_nodes: dict[str, dict[str, object]] = {}
+        group_field = GROUP_FIELDS[group_by]
+        for aggregate in aggregates:
+            label = str(aggregate["group"])
+            group_nodes[label] = {
+                "id": f"group:{_slug(label)}",
+                "type": "group",
+                "label": label,
+                **{key: aggregate[key] for key in ("present", "absent", "disconnected", "unknown", "total", "known_count", "observed_share")},
+            }
+        nodes: list[dict[str, object]] = list(group_nodes.values()) + product_nodes
+        edges: list[dict[str, object]] = [
+            {"source": group_node["id"], "target": product_node["id"], "type": "group_summary"}
+            for group_node in group_nodes.values()
+            for product_node in product_nodes
+        ]
     else:
-        nodes = list(group_nodes.values()) + [dms_node]
+        nodes = product_nodes
         edges = []
+        products_by_code = {product.code: product for product in selected_products}
         for client in selection.clients:
             client_node_id = f"client:{client['source_client_id']}"
+            selected_states: list[dict[str, object]] = []
+            for code in selected_codes:
+                state = client["product_states"].get(code)
+                if state is None:
+                    product = products_by_code[code]
+                    state = {
+                        "code": code,
+                        "name": product.name,
+                        "kind": product.product_kind,
+                        "category": (product.metadata_json or {}).get("category"),
+                        "state": "not_observed",
+                        "connected_at": None,
+                        "disconnected_at": None,
+                    }
+                selected_states.append(state)
+                if state["state"] != "not_observed":
+                    edges.append({
+                        "source": client_node_id,
+                        "target": f"product:{code}",
+                        "type": "product_state",
+                        "state": state["state"],
+                    })
             nodes.append(
                 {
                     "id": client_node_id,
@@ -125,28 +171,16 @@ def coverage_graph(
                     "source_client_id": client["source_client_id"],
                     "inn": client["inn"],
                     "label": client["display_name"],
-                    "dms_state": client["dms_state"],
                     "region": client["region"],
                     "segment": client["segment"],
+                    "city": client["city"],
+                    "activity_type": client["activity_type"],
+                    "employee_count": client["employee_count"],
+                    "is_active": client["is_active"],
+                    "product_states": selected_states,
                     "data_mode": "synthetic",
                 }
             )
-            group_label = str(client[group_field]) if client[group_field] else "Не указано"
-            if group_label in group_nodes:
-                edges.append({"source": client_node_id, "target": group_nodes[group_label]["id"], "type": "member_of"})
-            if client["dms_state"] == "present":
-                edges.append({"source": client_node_id, "target": dms_node["id"], "type": "uses_product"})
-            if include_context:
-                for context_product in sorted(client["bank_product_context"] or []):
-                    bank_node_id = f"bank-product:{_slug(context_product)}"
-                    if not any(node["id"] == bank_node_id for node in nodes):
-                        nodes.append({
-                            "id": bank_node_id,
-                            "type": "bank_product",
-                            "label": _context_label(context_product),
-                            "data_mode": "synthetic",
-                        })
-                    edges.append({"source": client_node_id, "target": bank_node_id, "type": "has_context_product"})
 
     graph = {
         "snapshot_id": str(snapshot_id),
@@ -155,6 +189,7 @@ def coverage_graph(
         "nodes": nodes,
         "edges": edges,
         "aggregates": aggregates,
+        "product_summaries": product_summaries,
         "legend": list(_STATE_LABELS.values()),
         "applied_filters": selection.applied_filters,
         "filters_hash": selection.filters_hash,
@@ -196,6 +231,7 @@ def _query_filters(
     employees_min: int | None,
     employees_max: int | None,
     match_unknown_attributes: bool,
+    product_code: list[str] | None = None,
 ) -> dict[str, object]:
     filters: dict[str, object] = {"match_unknown_attributes": match_unknown_attributes}
     for api_name, filter_name, values in (
@@ -213,7 +249,29 @@ def _query_filters(
         filters["context_products"] = [_parse_context_filter(value) for value in context_product]
     if employees_min is not None or employees_max is not None:
         filters["employee_count"] = {"min": employees_min, "max": employees_max}
+    if product_code:
+        filters["product_codes"] = product_code
     return filters
+
+
+def _product_summary(product: Product, clients: list[dict[str, object]]) -> dict[str, object]:
+    counts = {state: 0 for state in ("present", "absent", "disconnected", "unknown", "not_observed")}
+    for client in clients:
+        state = client["product_states"].get(product.code, {}).get("state", "not_observed")
+        counts[state] = counts.get(state, 0) + 1
+    observed = len(clients) - counts["not_observed"]
+    known = counts["present"] + counts["absent"] + counts["disconnected"]
+    return {
+        "code": product.code,
+        "label": product.name,
+        "kind": product.product_kind,
+        "category": (product.metadata_json or {}).get("category"),
+        "total": len(clients),
+        **counts,
+        "observed_count": observed,
+        "known_count": known,
+        "share": counts["present"] / known if known else None,
+    }
 
 
 def _parse_context_filter(value: str) -> dict[str, str]:

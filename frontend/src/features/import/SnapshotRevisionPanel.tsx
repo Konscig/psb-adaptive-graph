@@ -8,7 +8,7 @@ import {
 
 const REVISION_FIELDS = [
   ["display_name", "Название организации", "text"],
-  ["region", "Регион", "text"],
+  ["region", "Региональный центр", "text"],
   ["segment", "Сегмент", "text"],
   ["city", "Город", "text"],
   ["activity_type", "Вид деятельности", "text"],
@@ -28,7 +28,7 @@ function formatTimestamp(value: string | null) {
   return value ? new Date(value).toLocaleString("ru-RU") : "не указано";
 }
 
-export function SnapshotRevisionPanel() {
+export function SnapshotRevisionPanel({ onSnapshotCreated }: { onSnapshotCreated?: (snapshot: Snapshot) => void } = {}) {
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [changes, setChanges] = useState<EditableChange[]>([
@@ -89,6 +89,7 @@ export function SnapshotRevisionPanel() {
       setChanges([{ source_client_id: "", field: "region", value: "" }]);
       await refreshSnapshots();
       setSelectedId(created.snapshot_id);
+      onSnapshotCreated?.(created);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось создать версию с корректировками");
     } finally {
@@ -162,8 +163,8 @@ export function SnapshotRevisionPanel() {
                       <select value={change.value} onChange={(event) => updateChange(index, "value", event.currentTarget.value)} required>
                         <option value="">Выберите состояние</option>
                         <option value="present">Есть</option>
-                        <option value="absent">Нет</option>
-                        <option value="unknown">Неизвестно</option>
+                        <option value="absent">Не подключён</option>
+                        <option value="unknown">Статус не указан</option>
                         <option value="disconnected">Отключено</option>
                       </select>
                     ) : (

@@ -4,19 +4,30 @@ import {
   createImportPreview,
   type FieldSource,
   type ImportPreview,
+  type Snapshot,
 } from "../../api/imports";
 
 const MAPPABLE_FIELDS = [
   ["source_client_id", "ID синтетического клиента", true],
   ["client_name", "Название организации", true],
   ["inn", "Синтетический ИНН", false],
-  ["region", "Регион", false],
+  ["region", "Региональный центр", false],
   ["segment", "Сегмент", false],
   ["city", "Город", false],
   ["activity_type", "Вид деятельности", false],
   ["employee_count", "Численность", false],
   ["dms_state", "Состояние ДМС", false],
   ["ns_state", "Состояние НС", false],
+  ["nbs_product", "Небанковский продукт", false],
+  ["nbs_subtype", "Подтип НБС", false],
+  ["nbs_state", "Состояние НБС", false],
+  ["bank_product", "Банковский продукт", false],
+  ["bank_product_state", "Состояние банковского продукта", false],
+  ["bank_product_present", "Продукт есть у клиента", false],
+  ["connected_at", "Дата подключения продукта", false],
+  ["disconnected_at", "Дата отключения продукта", false],
+  ["is_active", "Активность клиента", false],
+  ["holding_flag", "Флаг холдинга", false],
   ["dms_connected_at", "ДМС: дата подключения", false],
   ["dms_disconnected_at", "ДМС: дата отключения", false],
   ["ns_connected_at", "НС: дата подключения", false],
@@ -38,7 +49,7 @@ function Citation({ source }: { source: FieldSource }) {
   );
 }
 
-export function ImportWorkflow() {
+export function ImportWorkflow({ onSnapshotCreated }: { onSnapshotCreated?: (snapshot: Snapshot) => void } = {}) {
   const [file, setFile] = useState<File | null>(null);
   const [uploadMode, setUploadMode] = useState<"auto" | "document" | "columns">("auto");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -119,6 +130,7 @@ export function ImportWorkflow() {
       const snapshot = await confirmSnapshot(payload, confirmation.current.key);
       setConfirmed(`${snapshot.snapshot_date} · версия ${snapshot.version}`);
       setPreview(null);
+      onSnapshotCreated?.(snapshot);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось подтвердить срез");
     } finally {
@@ -141,6 +153,13 @@ export function ImportWorkflow() {
         </div>
         <span className="data-badge">СИНТЕТИЧЕСКИЕ ДАННЫЕ</span>
       </div>
+
+      <ol className="import-flow-steps" aria-label="Шаги подготовки среза">
+        <li><b>1</b><span>Загрузить файл</span></li>
+        <li><b>2</b><span>Проверить извлечённые данные</span></li>
+        <li><b>3</b><span>Подтвердить дату и срез</span></li>
+        <li><b>4</b><span>Смотреть обновлённый анализ</span></li>
+      </ol>
 
       <form className="upload-form" onSubmit={onSubmitFile}>
         <label className="field file-field">

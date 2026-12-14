@@ -19,8 +19,8 @@ class ConfirmSnapshotRequest(StrictRequestModel):
     @field_validator("column_mapping")
     @classmethod
     def validate_mapping_size(cls, value: dict[str, str]) -> dict[str, str]:
-        if len(value) > 20:
-            raise ValueError("At most 20 mapped columns are supported")
+        if len(value) > 40:
+            raise ValueError("At most 40 mapped columns are supported")
         return value
 
 

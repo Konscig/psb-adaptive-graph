@@ -6,12 +6,12 @@ from functools import lru_cache
 from hashlib import sha256
 from http.client import HTTPException
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from app.services.import_parser import UploadParseError
 from app.settings import settings
 
-_ENDPOINT = "https://api.aistudio.giga.chat/v1/chat/completions"
 _PROMPT_VERSION = "document-import.v4"
 _SCHEMA_VERSION = "document-fields.v2"
 SYSTEM_PROMPT_TOKEN_LIMIT = 2_000
@@ -69,7 +69,9 @@ def request_document_fields(document: str) -> tuple[dict, dict[str, str | int]]:
         raise UploadParseError("DOCUMENT_INPUT_LIMIT", "Фрагменты превышают лимит отдельного запроса")
     api_key = os.environ.get("LLM_API_KEY", "").strip()
     model = settings.document_llm_model.strip()
-    if not api_key or not model:
+    endpoint = settings.document_llm_endpoint.strip()
+    parsed_endpoint = urlsplit(endpoint)
+    if not api_key or not model or parsed_endpoint.scheme != "https" or not parsed_endpoint.netloc:
         raise UploadParseError("DOCUMENT_LLM_UNAVAILABLE", "Не настроено подключение к модели извлечения")
 
     body = json.dumps({
@@ -83,7 +85,7 @@ def request_document_fields(document: str) -> tuple[dict, dict[str, str | int]]:
         ],
     }, ensure_ascii=False).encode("utf-8")
     try:
-        request = Request(_ENDPOINT, data=body, method="POST", headers={
+        request = Request(endpoint, data=body, method="POST", headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         })
@@ -122,7 +124,7 @@ def request_document_fields(document: str) -> tuple[dict, dict[str, str | int]]:
         "prompt_version": _PROMPT_VERSION,
         "schema_version": _SCHEMA_VERSION,
         "provider": "openai-compatible",
-        "endpoint": _ENDPOINT,
+        "endpoint": endpoint,
         "temperature": 0,
         "seed": 42,
         "system_prompt_token_limit": SYSTEM_PROMPT_TOKEN_LIMIT,

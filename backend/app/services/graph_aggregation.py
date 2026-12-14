@@ -2,12 +2,13 @@
 
 from typing import Any
 
-MAX_GRAPH_NODES = 2_000
+MAX_GRAPH_NODES = 600
+MAX_GRAPH_EDGES = 12_000
 
 
 def aggregate_large_graph(graph: dict[str, Any], *, max_nodes: int = MAX_GRAPH_NODES) -> dict[str, Any]:
     """Replace detailed client nodes with group summaries when the graph is large."""
-    if len(graph.get("nodes", [])) <= max_nodes:
+    if len(graph.get("nodes", [])) <= max_nodes and len(graph.get("edges", [])) <= MAX_GRAPH_EDGES:
         return {**graph, "truncated": False, "aggregated": False}
 
     nodes = graph.get("nodes", [])

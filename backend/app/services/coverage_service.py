@@ -150,7 +150,11 @@ def select_coverage_clients(
             if group_by is None:
                 raise FilterValidationError("INVALID_GROUP", "group requires group_by")
             group_field = GROUP_FIELDS[group_by]
-            if row[group_field] != group:
+            value = row[group_field]
+            if group == "Не указано":
+                if value not in (None, "", "Не указано"):
+                    continue
+            elif value != group:
                 continue
         selected.append(row)
 
@@ -196,7 +200,8 @@ def aggregate_clients(clients: list[dict[str, Any]], *, group_by: str | None = "
 
     aggregates = []
     for label, rows in sorted(groups.items()):
-        counts = {state: sum(row["dms_state"] == state for row in rows) for state in ("present", "absent", "disconnected", "unknown")}
+        counts = {state: sum(row["dms_state"] == state for row in rows)
+                  for state in ("present", "absent", "disconnected", "unknown", "not_observed")}
         known_count = counts["present"] + counts["absent"] + counts["disconnected"]
         aggregates.append(
             {
@@ -205,6 +210,7 @@ def aggregate_clients(clients: list[dict[str, Any]], *, group_by: str | None = "
                 "total": len(rows),
                 "known_count": known_count,
                 "unknown_count": counts["unknown"],
+                "not_observed_count": counts["not_observed"],
                 "observed_share": counts["present"] / known_count if known_count else None,
             }
         )
@@ -219,29 +225,64 @@ def _load_client_rows(session: Session, snapshot_id: UUID) -> list[dict[str, Any
         .where(ClientSnapshotProfile.snapshot_id == snapshot_id)
         .order_by(SyntheticClient.source_client_id)
     ).all()
-    dms = session.scalar(select(Product).where(Product.code == "NBS-DMS"))
-    state_by_profile: dict[UUID, tuple[bool | None, Any]] = {}
-    if dms is not None:
-        for profile_id, is_present, disconnected_at in session.execute(
-            select(ClientProductState.profile_id, ClientProductState.is_present, ClientProductState.disconnected_at)
-            .join(Product, Product.product_id == ClientProductState.product_id)
-            .join(ClientSnapshotProfile, ClientSnapshotProfile.profile_id == ClientProductState.profile_id)
-            .where(ClientSnapshotProfile.snapshot_id == snapshot_id)
-            .where(Product.code == "NBS-DMS")
-        ):
-            state_by_profile[profile_id] = (is_present, disconnected_at)
+    products = list(session.scalars(select(Product)))
+    products_by_id = {product.product_id: product for product in products}
+    state_by_profile: defaultdict[UUID, dict[str, dict[str, Any]]] = defaultdict(dict)
+    states = session.execute(
+        select(
+            ClientProductState.profile_id,
+            ClientProductState.product_id,
+            ClientProductState.is_present,
+            ClientProductState.connected_at,
+            ClientProductState.disconnected_at,
+        )
+        .join(ClientSnapshotProfile, ClientSnapshotProfile.profile_id == ClientProductState.profile_id)
+        .where(ClientSnapshotProfile.snapshot_id == snapshot_id)
+    )
+    for profile_id, product_id, is_present, connected_at, disconnected_at in states:
+        product = products_by_id.get(product_id)
+        if product is None:
+            continue
+        if disconnected_at is not None:
+            state_name = "disconnected"
+        elif is_present is None:
+            state_name = "unknown"
+        else:
+            state_name = "present" if is_present else "absent"
+        state_by_profile[profile_id][product.code] = {
+            "code": product.code,
+            "name": product.name,
+            "kind": product.product_kind,
+            "category": (product.metadata_json or {}).get("category"),
+            "state": state_name,
+            "connected_at": connected_at.isoformat() if connected_at else None,
+            "disconnected_at": disconnected_at.isoformat() if disconnected_at else None,
+        }
 
     rows = []
     for profile, client in profiles:
-        state = state_by_profile.get(profile.profile_id)
-        if state is None or state[0] is None:
-            dms_state = "unknown"
-        elif state[1] is not None:
-            dms_state = "disconnected"
-        else:
-            dms_state = "present" if state[0] else "absent"
+        product_states = state_by_profile.get(profile.profile_id, {}).copy()
         attributes = profile.attributes_json or {}
         context = attributes.get("bank_product_context")
+        context_tokens = {str(token) for token in context} if isinstance(context, list) else set()
+        for product in products:
+            if product.product_kind != "bank" or product.code in product_states:
+                continue
+            aliases = (product.metadata_json or {}).get("context_aliases", [])
+            tokens = {str(product.product_id), product.code, *(str(alias) for alias in aliases)}
+            if product.code == "BANK-CONTEXT-SETTLEMENT":
+                tokens.add("synthetic-settlement-account")
+            if context_tokens.intersection(tokens):
+                product_states[product.code] = {
+                    "code": product.code,
+                    "name": product.name,
+                    "kind": product.product_kind,
+                    "category": (product.metadata_json or {}).get("category"),
+                    "state": "present",
+                    "connected_at": None,
+                    "disconnected_at": None,
+                }
+        dms_state = product_states.get("NBS-DMS", {}).get("state", "not_observed")
         rows.append(
             {
                 "profile_id": profile.profile_id,
@@ -257,6 +298,9 @@ def _load_client_rows(session: Session, snapshot_id: UUID) -> list[dict[str, Any
                 "is_active": attributes.get("is_active") if isinstance(attributes.get("is_active"), bool) else None,
                 "bank_product_context": set(context) if isinstance(context, list) else None,
                 "dms_state": dms_state,
+                "dms_connected_at": product_states.get("NBS-DMS", {}).get("connected_at"),
+                "dms_disconnected_at": product_states.get("NBS-DMS", {}).get("disconnected_at"),
+                "product_states": product_states,
             }
         )
     return rows
@@ -284,6 +328,12 @@ def _validate_filter_values(
     for item in filters.get("context_products", []):
         if not _context_tokens_for_filter(session, item["product_id"]):
             raise FilterValidationError("CONTEXT_PRODUCT_NOT_BANK_PRODUCT", "The context filter must refer to a bank product")
+    product_codes = filters.get("product_codes", [])
+    if product_codes:
+        available_codes = set(session.scalars(select(Product.code)))
+        for code in product_codes:
+            if code not in available_codes:
+                raise FilterValidationError("PRODUCT_NOT_AVAILABLE", f"Unknown product code: {code}")
 
 
 def _context_tokens_for_filter(session: Session, product_ref: str) -> set[str]:

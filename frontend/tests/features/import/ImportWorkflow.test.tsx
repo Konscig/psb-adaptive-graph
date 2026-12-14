@@ -6,6 +6,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("shows source quotations and retries confirmation with the same idempotency key", async () => {
   const confirmations: Array<{ key: string; body: Record<string, unknown> }> = [];
+    const onSnapshotCreated = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/v1/imports/preview") {
       expect((init?.body as FormData).get("file")).toHaveProperty("name", "memo.docx");
@@ -32,10 +33,10 @@ it("shows source quotations and retries confirmation with the same idempotency k
     if (confirmations.length === 1) {
       return Response.json({ error: { message: "Связь прервалась" } }, { status: 503 });
     }
-    return Response.json({ snapshot_date: "2025-09-30", version: 1 });
+    return Response.json({ snapshot_id: "snapshot-created", snapshot_date: "2025-09-30", version: 1 });
   });
   vi.stubGlobal("fetch", fetchMock);
-  render(<ImportWorkflow />);
+  render(<ImportWorkflow onSnapshotCreated={onSnapshotCreated} />);
   const upload = screen.getByLabelText("Файл с организациями");
   expect(upload).toHaveAttribute("accept", expect.stringContaining(".docx"));
   fireEvent.change(upload, { target: { files: [new File(["demo"], "memo.docx")] } });
@@ -52,6 +53,7 @@ it("shows source quotations and retries confirmation with the same idempotency k
   await waitFor(() => expect(submit).toBeEnabled());
   fireEvent.click(submit);
   expect(await screen.findByText("Срез сохранён: 2025-09-30 · версия 1")).toBeVisible();
+  expect(onSnapshotCreated).toHaveBeenCalledWith(expect.objectContaining({ snapshot_id: "snapshot-created", snapshot_date: "2025-09-30", version: 1 }));
   expect(confirmations).toHaveLength(2);
   expect(confirmations[0].key).toBeTruthy();
   expect(confirmations[1]).toEqual(confirmations[0]);

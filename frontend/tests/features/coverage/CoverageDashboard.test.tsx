@@ -20,6 +20,10 @@ const snapshotDetails = {
     city: ["Город-А"],
     activity_type: ["ИТ-услуги"],
     context_products: [],
+    products: [
+      { product_id: "p-bank", code: "BANK-CONTEXT-SETTLEMENT", name: "Расчётный счёт", kind: "bank", category: "Банковские продукты", source_label: "Расчётный счёт", source_cell: "данные!O3", observed_count: 12, state_counts: { present: 12, absent: 0, disconnected: 0, unknown: 0 } },
+      { product_id: "p-dms", code: "NBS-DMS", name: "ДМС", kind: "nbs", category: "Страхование", source_label: "ДМС", source_cell: "данные!B6", observed_count: 12, state_counts: { present: 6, absent: 4, disconnected: 1, unknown: 1 } },
+    ],
   },
 };
 
@@ -37,6 +41,7 @@ const graph = {
     unknown_count: 1,
     observed_share: 6 / 11,
   }],
+  product_summaries: [{ code: "NBS-DMS", label: "ДМС", kind: "nbs", category: "Страхование", total: 12, present: 6, absent: 4, disconnected: 1, unknown: 1, not_observed: 0, observed_count: 12, known_count: 11, share: 6 / 11 }],
   legend: [
     { state: "present", label: "Есть" },
     { state: "absent", label: "Не обнаружен" },
@@ -67,13 +72,11 @@ describe("CoverageDashboard", () => {
     }));
   });
 
-  it("shows known denominator, unknown count, synthetic badge, legend, and analysis role", async () => {
+  it("shows the product summary with clear state labels", async () => {
     render(<CoverageDashboard />);
 
-    expect(await screen.findByText(/известное состояние ДМС/)).toBeInTheDocument();
-    expect(screen.getAllByText("СИНТЕТИЧЕСКИЕ ДАННЫЕ").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Пользователь анализа/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Неизвестно/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Не обнаружен").length).toBeGreaterThan(0);
+    expect(await screen.findByText(/Что известно по выбранным продуктам/)).toBeInTheDocument();
+    expect(screen.getAllByText(/не подключён/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/без статуса/i).length).toBeGreaterThan(0);
   });
 });

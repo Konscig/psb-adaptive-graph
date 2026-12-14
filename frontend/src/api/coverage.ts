@@ -16,10 +16,59 @@ export type CoverageNode = {
   id: string;
   type: "group" | "client" | "product" | "bank_product";
   label: string;
+  code?: string;
+  kind?: "nbs" | "bank";
+  category?: string | null;
   source_client_id?: string;
+  client_id?: string;
   inn?: string | null;
   dms_state?: "present" | "absent" | "disconnected" | "unknown";
+  region?: string | null;
+  segment?: string | null;
+  city?: string | null;
+  activity_type?: string | null;
+  employee_count?: number | null;
+  is_active?: boolean | null;
+  bank_product_context?: string[];
+  dms_connected_at?: string | null;
+  dms_disconnected_at?: string | null;
+  present?: number;
+  absent?: number;
+  disconnected?: number;
+  unknown?: number;
+  known_count?: number;
+  observed_share?: number | null;
   total?: number;
+  not_observed?: number;
+  observed_count?: number;
+  share?: number | null;
+  product_states?: ProductStateSummary[];
+};
+
+export type ProductState = "present" | "absent" | "disconnected" | "unknown" | "not_observed";
+export type ProductStateSummary = {
+  code: string;
+  name: string;
+  kind?: "nbs" | "bank" | "unknown";
+  category?: string | null;
+  state: ProductState;
+  connected_at?: string | null;
+  disconnected_at?: string | null;
+};
+export type ProductSummary = {
+  code: string;
+  label: string;
+  kind: "nbs" | "bank";
+  category: string | null;
+  total: number;
+  present: number;
+  absent: number;
+  disconnected: number;
+  unknown: number;
+  not_observed: number;
+  observed_count: number;
+  known_count: number;
+  share: number | null;
 };
 
 export type CoverageGraphResponse = {
@@ -27,8 +76,9 @@ export type CoverageGraphResponse = {
   group_by: string;
   level: string;
   nodes: CoverageNode[];
-  edges: Array<{ source: string; target: string; type: string }>;
+  edges: Array<{ source: string; target: string; type: string; state?: ProductState }>;
   aggregates: CoverageAggregate[];
+  product_summaries: ProductSummary[];
   legend: Array<{ state: string; label: string; cue: string }>;
   applied_filters: Record<string, unknown>;
   filters_hash: string;
@@ -44,6 +94,20 @@ export type SnapshotFacets = {
   city: string[];
   activity_type: string[];
   context_products: Array<{ product_id: string; code: string; label: string }>;
+  products: Array<{
+    product_id: string;
+    code: string;
+    name: string;
+    kind: "nbs" | "bank";
+    category: string | null;
+    source_label: string;
+    source_cell: string | null;
+    description: string;
+    qualification_question: string;
+    terms_status: string;
+    observed_count: number;
+    state_counts: { present: number; absent: number; disconnected: number; unknown: number };
+  }>;
 };
 
 async function getJson<T>(url: string): Promise<T> {

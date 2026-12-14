@@ -14,8 +14,11 @@ class ReportCreateRequest(StrictRequestModel):
     run_id: UUID | None = None
     filters: dict[str, object] = Field(default_factory=dict)
     filters_hash: str = Field(pattern="^[0-9a-fA-F]{64}$")
-    format: Literal["pdf", "pptx"]
+    format: Literal["pdf", "pptx", "xlsx"]
     selected_fields: list[str] = Field(min_length=1, max_length=20)
+    company_fields: list[Literal[
+        "source_client_id", "client_name", "inn", "region", "segment", "city", "activity_type", "employee_count", "is_active",
+    ]] = Field(default_factory=list, max_length=9)
     demo_role: Literal["analysis", "administrator"] = "analysis"
 
 

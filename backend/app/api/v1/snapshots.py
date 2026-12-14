@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.persistence.database import get_session
-from app.persistence.models import ClientSnapshotProfile, DataSnapshot, ImportReport, Product
+from app.persistence.models import ClientProductState, ClientSnapshotProfile, DataSnapshot, ImportReport, Product
 from app.schemas.imports import ConfirmSnapshotRequest, SnapshotRevisionRequest
 from app.services.event_service import record_event
 from app.services.import_preview_service import ImportPreviewExpired, ImportPreviewNotFound
@@ -23,6 +23,7 @@ from app.services.snapshot_service import (
     serialize_snapshot,
     snapshot_from_idempotent_event,
 )
+from app.services.product_catalog import serialize_product
 
 router = APIRouter(prefix="/api/v1/snapshots", tags=["snapshots"])
 
@@ -155,6 +156,50 @@ def read_snapshot(snapshot_id: UUID, session: Session = Depends(get_session)):
             continue
         context_products.append({"product_id": str(product.product_id), "code": product.code, "label": product.name})
     facets["context_products"] = context_products
+    products = list(
+        session.scalars(select(Product).order_by(Product.product_kind, Product.name))
+    )
+    product_state_counts: dict[UUID, dict[str, int]] = {}
+    observed_profiles_by_product: dict[UUID, set[UUID]] = {}
+    for profile_id, product_id, is_present, disconnected_at in session.execute(
+        select(ClientProductState.profile_id, ClientProductState.product_id, ClientProductState.is_present, ClientProductState.disconnected_at)
+        .join(ClientSnapshotProfile, ClientSnapshotProfile.profile_id == ClientProductState.profile_id)
+        .where(ClientSnapshotProfile.snapshot_id == snapshot_id)
+    ):
+        counts = product_state_counts.setdefault(
+            product_id, {"present": 0, "absent": 0, "disconnected": 0, "unknown": 0}
+        )
+        state = "disconnected" if disconnected_at else "unknown" if is_present is None else "present" if is_present else "absent"
+        counts[state] += 1
+        observed_profiles_by_product.setdefault(product_id, set()).add(profile_id)
+    for product in products:
+        if product.product_kind != "bank":
+            continue
+        aliases = (product.metadata_json or {}).get("context_aliases", [])
+        tokens = {str(product.product_id), product.code, *(str(alias) for alias in aliases)}
+        if product.code == "BANK-CONTEXT-SETTLEMENT":
+            tokens.add("synthetic-settlement-account")
+        implicit_present = sum(
+            bool(tokens.intersection(
+                str(token) for token in ((profile.attributes_json or {}).get("bank_product_context", []) or [])
+            ))
+            for profile in profiles
+            if profile.profile_id not in observed_profiles_by_product.get(product.product_id, set())
+        )
+        if implicit_present:
+            product_state_counts.setdefault(
+                product.product_id, {"present": 0, "absent": 0, "disconnected": 0, "unknown": 0}
+            )["present"] += implicit_present
+    facets["products"] = [
+        {
+            **serialize_product(product),
+            "state_counts": product_state_counts.get(
+                product.product_id, {"present": 0, "absent": 0, "disconnected": 0, "unknown": 0}
+            ),
+            "observed_count": sum(product_state_counts.get(product.product_id, {}).values()),
+        }
+        for product in products
+    ]
     return {
         **serialize_snapshot(snapshot),
         "profile_count": profile_count,

@@ -1,8 +1,9 @@
 """Find clients independently of the model in explicitly labeled registers."""
 
+import re
 from collections import defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.services.document_fragments import Fragment, client_ids
 from app.services.import_parser import normalize_document_date
@@ -73,3 +74,25 @@ def register_dates(fragments: list[Fragment], aliases: set[str]) -> Iterator[tup
                         date_columns[col] = cell
                 elif col in date_columns and normalize_document_date(cell.text):
                     yield cell, date_columns[col]
+
+    # Prose documents often state the reporting date in a sentence instead of a
+    # table. Accept only explicit multiword labels here; a generic "date" can
+    # refer to a signature, policy, or another event in the same document.
+    prose_aliases = sorted((alias for alias in aliases if " " in alias), key=len, reverse=True)
+    if not prose_aliases:
+        return
+    label_pattern = "|".join(re.escape(alias).replace(r"\ ", r"\s+") for alias in prose_aliases)
+    date_pattern = r"(?:\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}-\d{2}-\d{2})"
+    pattern = re.compile(
+        rf"(?<!\w)(?P<label>{label_pattern})(?:\s+|[:：=–—-]\s*)"
+        rf"(?P<value>{date_pattern})(?!\d)",
+        re.IGNORECASE,
+    )
+    for fragment in fragments:
+        if fragment.table:
+            continue
+        normalized_text = fragment.text.casefold().replace("ё", "е").replace("_", " ")
+        for match in pattern.finditer(normalized_text):
+            value = match.group("value")
+            if normalize_document_date(value):
+                yield replace(fragment, text=value), replace(fragment, text=match.group("label"))

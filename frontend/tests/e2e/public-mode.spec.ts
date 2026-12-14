@@ -39,13 +39,14 @@ test("public mode shows local facts only and records safe selection/open metadat
   });
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Публичные факты" }).click();
+  await page.getByRole("navigation", { name: "Разделы проекта" }).getByRole("button", { name: "Публичные факты" }).click();
   await expect(page.getByRole("heading", { name: "Публичные факты об организациях" })).toBeVisible();
   await page.getByRole("button", { name: /ИНН 3528139768/ }).click();
   await expect(page.getByRole("heading", { name: "Подтверждённые факты" })).toBeVisible();
   await expect(page.getByText("Неизвестно").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Журнал событий" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /экспорт|feedback|карточка/i })).toHaveCount(0);
+  const publicContent = page.locator(".workspace-content");
+  await expect(publicContent.getByRole("heading", { name: "Журнал событий" })).toHaveCount(0);
+  await expect(publicContent.getByRole("button", { name: /экспорт|feedback|карточка/i })).toHaveCount(0);
 
   await expect.poll(() => interactions.length).toBe(2);
   expect(interactions).toEqual([

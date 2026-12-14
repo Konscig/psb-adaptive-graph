@@ -19,7 +19,8 @@ class Settings(BaseSettings):
     document_llm_max_input_chars: int = 40_000
     document_llm_max_fragment_tokens: int = 6_000
     document_llm_max_requests: int = 12
-    document_llm_model: str = "GigaChat-4-708B-A41B"
+    document_llm_endpoint: str = "https://foundation-models.api.cloud.ru/v1/chat/completions"
+    document_llm_model: str = "GigaChat/GigaChat-4-708B-A41"
     document_llm_tokenizer_file: Path | None = None
     allowed_origin: str = "http://127.0.0.1:8000"
     demo_timezone: str = "Asia/Yekaterinburg"

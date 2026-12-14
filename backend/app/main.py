@@ -18,6 +18,7 @@ from app.schemas.errors import validation_error_details
 from app.settings import settings
 from app.persistence.database import SessionLocal
 from app.services.import_preview_service import purge_expired_previews
+from app.services.product_catalog import ensure_product_catalog
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _logger = logging.getLogger(__name__)
@@ -33,10 +34,18 @@ def _purge_expired_previews_once() -> None:
         _logger.exception("Expired import preview cleanup failed")
 
 
+def _ensure_product_catalog_once() -> None:
+    with SessionLocal() as session:
+        ensure_product_catalog(session)
+        session.commit()
+
+
 def create_app() -> FastAPI:
     """Create the ASGI application."""
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        await asyncio.to_thread(_ensure_product_catalog_once)
+
         async def cleanup_loop() -> None:
             while True:
                 await asyncio.sleep(30)

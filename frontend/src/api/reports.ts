@@ -1,4 +1,4 @@
-export type ReportFormat = "pdf" | "pptx";
+export type ReportFormat = "pdf" | "pptx" | "xlsx";
 export type ReportSourceKind = "coverage" | "bundle";
 
 export type ReportMetadata = {
@@ -32,6 +32,7 @@ export function createReport(input: {
   filtersHash: string;
   format: ReportFormat;
   selectedFields: string[];
+  companyFields?: string[];
   demoRole: string;
 }) {
   return request<ReportMetadata>("/api/v1/reports", {
@@ -45,6 +46,7 @@ export function createReport(input: {
       filters_hash: input.filtersHash,
       format: input.format,
       selected_fields: input.selectedFields,
+      company_fields: input.companyFields ?? [],
       demo_role: input.demoRole,
     }),
   });

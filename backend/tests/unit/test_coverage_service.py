@@ -32,9 +32,11 @@ def test_coverage_counts_known_states_unknown_and_disconnected_separately(db_ses
         "absent": 4,
         "disconnected": 1,
         "unknown": 1,
+        "not_observed": 0,
         "total": 12,
         "known_count": 11,
         "unknown_count": 1,
+        "not_observed_count": 0,
         "observed_share": 6 / 11,
     }
 
@@ -64,7 +66,7 @@ def test_coverage_zero_known_denominator_has_no_share(db_session):
     assert aggregate["observed_share"] is None
 
 
-def test_missing_product_state_is_unknown_not_absent(db_session):
+def test_missing_product_state_is_not_observed_not_absent(db_session):
     snapshot = seeded_latest_snapshot(db_session)
     dms = db_session.scalar(select(Product).where(Product.code == "NBS-DMS"))
     profile = db_session.scalar(
@@ -87,7 +89,8 @@ def test_missing_product_state_is_unknown_not_absent(db_session):
     result = calculate_coverage(db_session, snapshot.snapshot_id, group_by=None)
     aggregate = result["aggregates"][0]
 
-    assert aggregate["unknown_count"] == 2
+    assert aggregate["unknown_count"] == 1
+    assert aggregate["not_observed_count"] == 1
     assert aggregate["absent"] == 3
 
 

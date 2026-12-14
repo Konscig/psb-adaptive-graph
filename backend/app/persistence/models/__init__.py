@@ -1,6 +1,7 @@
 """ORM models; importing this module registers every table with ``Base``."""
 
 from app.persistence.models.ai_experiments import AIExperiment
+from app.persistence.models.agent_runs import AgentRun
 from app.persistence.models.analysis import AnalysisRun, BundleAnalysis, ComparisonResult
 from app.persistence.models.base import Base
 from app.persistence.models.cards import CardEvidence, CardFeedback, EvidenceCard
@@ -16,7 +17,7 @@ from app.persistence.models.snapshots import DataSnapshot
 from app.persistence.models.sources import DataSource, SourceObservation
 
 __all__ = [
-    "AIExperiment", "AnalysisRun", "Base", "BundleAnalysis", "CardEvidence",
+    "AIExperiment", "AgentRun", "AnalysisRun", "Base", "BundleAnalysis", "CardEvidence",
     "CardFeedback", "ClientProductState", "ClientSnapshotProfile", "ComparisonResult",
     "DataPackageVersion", "DataSnapshot", "DataSource", "EvidenceCard", "EvidenceItem",
     "ImportPreview", "ImportReport", "Product", "ProductContextItem", "ProductSnapshotState",

@@ -28,6 +28,7 @@ from app.persistence.models import (
 )
 from app.services.coverage_service import CoverageError, CoverageSelection, select_coverage_clients
 from app.services.event_service import record_event
+from app.services.product_recommendations import model_hypotheses, recommend_products
 
 RULES_VERSION = "1"
 _RULES_VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$")
@@ -51,7 +52,7 @@ def generate_cards(
     rules_version: str = RULES_VERSION,
     demo_role: str = "analysis",
 ) -> dict[str, Any]:
-    """Create or reuse a deterministic card run from verified synthetic evidence."""
+    """Create or reuse a deterministic card run from verified synthetic and uploaded evidence."""
     if not isinstance(rules_version, str) or not _RULES_VERSION_PATTERN.fullmatch(rules_version):
         raise CardServiceError("RULES_VERSION_INVALID", "Rules version is invalid")
     try:
@@ -63,6 +64,10 @@ def generate_cards(
         raise CoverageError("SNAPSHOT_NOT_FOUND", "Snapshot was not found", 404)
 
     selection = select_coverage_clients(session, parsed_snapshot_id, filters=filters)
+    peers = select_coverage_clients(
+        session, parsed_snapshot_id,
+        filters={"product_codes": selection.applied_filters.get("product_codes", [])},
+    ).clients
     existing = _find_existing_run(
         session,
         snapshot_id=parsed_snapshot_id,
@@ -117,6 +122,7 @@ def generate_cards(
         cards, skipped_present = _build_cards(
             session,
             selection=selection,
+            peers=peers,
             snapshot=snapshot,
             run=run,
             rules_version=rules_version,
@@ -214,6 +220,7 @@ def _build_cards(
     session: Session,
     *,
     selection: CoverageSelection,
+    peers: list[dict[str, Any]],
     snapshot: DataSnapshot,
     run: AnalysisRun,
     rules_version: str,
@@ -226,8 +233,8 @@ def _build_cards(
             )
         )
     }
-    candidate_clients = [client for client in selection.clients if client["dms_state"] != "present"]
-    skipped_present = len(selection.clients) - len(candidate_clients)
+    candidate_clients = selection.clients
+    skipped_present = 0
     profile_ids = [client["profile_id"] for client in candidate_clients]
     evidence_rows = []
     if profile_ids:
@@ -236,16 +243,39 @@ def _build_cards(
             .join(SourceObservation, SourceObservation.observation_id == EvidenceItem.source_observation_id)
             .join(DataSource, DataSource.source_id == SourceObservation.source_id)
             .where(EvidenceItem.profile_id.in_(profile_ids))
-            .where(EvidenceItem.data_mode == "synthetic")
-            .where(SourceObservation.data_mode == "synthetic")
-            .where(DataSource.data_mode == "synthetic")
+            .where(EvidenceItem.data_mode.in_(("synthetic", "upload")))
+            .where(SourceObservation.data_mode == EvidenceItem.data_mode)
+            .where(DataSource.data_mode == SourceObservation.data_mode)
             .order_by(EvidenceItem.evidence_kind, EvidenceItem.locator, EvidenceItem.evidence_id)
         ).all()
     evidence_by_profile: defaultdict[UUID, list[dict[str, Any]]] = defaultdict(list)
     for evidence, observation, source in evidence_rows:
         evidence_by_profile[evidence.profile_id].append(_serialize_evidence(evidence, observation, source))
 
-    product = session.scalar(select(Product).where(Product.code == "NBS-DMS"))
+    selected_codes = selection.applied_filters.get("product_codes") or ["NBS-DMS"]
+    products = {
+        product.code: product
+        for product in session.scalars(select(Product).where(Product.code.in_(selected_codes)))
+    }
+    recommendations_by_client = {
+        client["source_client_id"]: recommend_products(client, peers, selected_codes)
+        for client in candidate_clients
+    }
+    model_questions = model_hypotheses([
+        {
+            "client_id": client["source_client_id"],
+            "product_code": item["product_code"],
+            "product_name": item["product_name"],
+            "segment": client.get("segment"),
+            "activity_type": client.get("activity_type"),
+            "current_state": item["current_state"],
+            "shared_products": item["shared_products"],
+            "peer_count": item["peer_count"],
+            "support_count": item["support_count"],
+        }
+        for client in candidate_clients
+        for item in recommendations_by_client[client["source_client_id"]][:2]
+    ])
     card_results: list[dict[str, Any]] = []
     for client in candidate_clients:
         profile = profiles_by_id[client["profile_id"]]
@@ -277,15 +307,28 @@ def _build_cards(
 
         gaps = []
         questions = []
-        if client["dms_state"] == "unknown":
-            gaps.append("dms_presence_not_confirmed")
-            questions.append("Каково текущее состояние ДМС по подтверждённому источнику?")
-        elif client["dms_state"] == "absent":
-            gaps.append("other_insurer_coverage_not_known")
-            questions.append("Есть ли у организации медицинское покрытие по другому источнику?")
-        elif client["dms_state"] == "disconnected":
-            gaps.append("dms_disconnection_context_not_known")
-            questions.append("Какой источник подтвердит обстоятельства отключения ДМС?")
+        product_states = []
+        for code in selected_codes:
+            product = products.get(code)
+            state = client["product_states"].get(code)
+            if state is None:
+                state = {
+                    "code": code,
+                    "name": product.name if product else code,
+                    "kind": product.product_kind if product else "unknown",
+                    "state": "not_observed",
+                    "connected_at": None,
+                    "disconnected_at": None,
+                }
+            product_states.append(state)
+            if state["state"] in {"not_observed", "unknown"}:
+                gaps.append(f"product_state_{state['state']}:{code}")
+        product_recommendations = recommendations_by_client[client["source_client_id"]]
+        for item in product_recommendations:
+            question = model_questions.get((client["source_client_id"], item["product_code"]))
+            if question:
+                item["model_question"] = question
+                item["model_name"] = "GigaChat"
         if not facts:
             gaps.append("verified_client_facts_not_available")
             questions.append("Какие подтверждённые сведения можно проверить до обсуждения продукта?")
@@ -308,13 +351,17 @@ def _build_cards(
                 "activity_type": profile.activity_type,
                 "employee_count": profile.employee_count,
                 "bank_product_context": attributes.get("bank_product_context", []),
+                "is_active": attributes.get("is_active"),
+                "holding_flag": attributes.get("holding_flag"),
             },
             "product": {
-                "product_code": "NBS-DMS",
-                "name": product.name if product is not None else "ДМС",
-                "description": "Продуктовый контекст; не является фактом о клиенте или оценкой применимости.",
+                "product_code": selected_codes[0] if selected_codes else "NBS-DMS",
+                "name": products[selected_codes[0]].name if selected_codes and selected_codes[0] in products else "Продукт",
+                "description": "Состояния показаны по данным выбранного среза.",
             },
-            "product_state": client["dms_state"],
+            "product_state": product_states[0]["state"] if product_states else "not_observed",
+            "products": product_states,
+            "product_recommendations": product_recommendations,
             "facts": facts,
             "verified_sources": verified,
             "uncertain_evidence": uncertain,
@@ -354,7 +401,7 @@ def _build_cards(
                 "client_id": str(client["client_id"]),
                 "source_client_id": client["source_client_id"],
                 "display_name": profile.display_name,
-                "product_state": client["dms_state"],
+                "product_state": payload["product_state"],
                 "card_status": card_status,
                 "card_payload": payload,
             }
@@ -366,12 +413,14 @@ def _serialize_evidence(evidence: EvidenceItem, observation: SourceObservation, 
     return {
         "evidence_id": str(evidence.evidence_id),
         "kind": evidence.evidence_kind,
-        "value": (evidence.metadata_json or {}).get("fact_value"),
+        "data_mode": evidence.data_mode,
+        "value": (evidence.metadata_json or {}).get("fact_value", (evidence.metadata_json or {}).get("value")),
         "exact_excerpt": evidence.exact_excerpt,
         "locator": evidence.locator or observation.locator,
         "source_name": source.source_name,
         "source_sha256": observation.source_sha256 or source.source_sha256,
         "source_observation_id": str(observation.observation_id),
+        "upload_origin": observation.upload_origin,
         "as_of_date": evidence.as_of_date.isoformat() if evidence.as_of_date else None,
         "observed_at": _timestamp(evidence.observed_at or observation.observed_at),
         "link_status": evidence.link_status,
@@ -399,7 +448,9 @@ def _serialize_run(
         else:
             source_client_id = client["source_client_id"]
             display_name = client["display_name"]
-            product_state = client["dms_state"]
+            product_state = client["product_states"].get(
+                selection.applied_filters.get("product_codes", ["NBS-DMS"])[0], {}
+            ).get("state", "not_observed")
         summaries.append(
             {
                 "card_id": str(card.card_id),
@@ -411,7 +462,7 @@ def _serialize_run(
                 "card_payload": card.card_payload,
             }
         )
-    present_count = sum(client["dms_state"] == "present" for client in selection.clients)
+    present_count = 0
     return {
         "run_id": str(run.run_id),
         "snapshot_id": run.input_snapshot_ids[0],

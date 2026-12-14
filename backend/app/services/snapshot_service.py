@@ -25,6 +25,7 @@ from app.persistence.models import (
     SystemEvent,
 )
 from app.services.event_service import record_event
+from app.services.product_catalog import ensure_product_catalog, resolve_catalog_product
 from app.services.import_preview_service import (
     ImportPreviewExpired,
     ImportPreviewNotFound,
@@ -542,7 +543,14 @@ def _create_profiles_from_rows(
             city=row.get("city"),
             activity_type=row.get("activity_type"),
             employee_count=_optional_int(row.get("employee_count")),
-            attributes_json={},
+            attributes_json={
+                key: value
+                for key, value in {
+                    "is_active": _optional_bool(row.get("is_active")),
+                    "holding_flag": _optional_bool(row.get("holding_flag")),
+                }.items()
+                if value is not None
+            },
         )
         session.add(profile)
         session.flush()
@@ -564,11 +572,17 @@ def _create_profiles_from_rows(
         )
         session.add(observation)
         session.flush()
-        for target, code in (("dms_state", "NBS-DMS"), ("ns_state", "NBS-NS")):
+        legacy_products = (("dms_state", "NBS-DMS", "dms"), ("ns_state", "NBS-NS", "ns"))
+        persisted_product_codes: set[str] = set()
+        for target, code, prefix in legacy_products:
+            if target not in row:
+                continue
+            generic_nbs = resolve_catalog_product("nbs", row.get("nbs_product"), row.get("nbs_subtype"))
+            if generic_nbs is not None and generic_nbs["code"] == code:
+                continue
             product = products[code]
             raw_state = row.get(target, "unknown") or "unknown"
             is_present = _state_value(raw_state)
-            prefix = target.removesuffix("_state")
             session.add(
                 ClientProductState(
                     profile_id=profile.profile_id,
@@ -580,6 +594,45 @@ def _create_profiles_from_rows(
                     data_mode=source.data_mode,
                 )
             )
+            persisted_product_codes.add(code)
+        generic_products = (
+            ("nbs_product", "nbs", "nbs_subtype", "nbs_state", None),
+            ("bank_product", "bank", None, "bank_product_state", "bank_product_present"),
+        )
+        for name_field, kind, subtype_field, state_field, fallback_state_field in generic_products:
+            raw_name = row.get(name_field)
+            if not raw_name:
+                continue
+            product_data = resolve_catalog_product(
+                kind,
+                str(raw_name),
+                str(row.get(subtype_field) or "") if subtype_field else None,
+            )
+            if product_data is None:
+                raise SnapshotOperationError("PRODUCT_NOT_IN_CATALOG", "Imported product is not in the schema catalog", 422)
+            product = products.get(product_data["code"])
+            if product is None:
+                raise SnapshotOperationError("PRODUCT_NOT_AVAILABLE", "Imported product is unavailable", 422)
+            if product.code in persisted_product_codes:
+                continue
+            raw_state = row.get(state_field)
+            if not raw_state and fallback_state_field:
+                raw_state = row.get(fallback_state_field)
+            if raw_state is None:
+                raw_state = "unknown"
+            prefix = "nbs" if kind == "nbs" else "bank_product"
+            session.add(
+                ClientProductState(
+                    profile_id=profile.profile_id,
+                    product_id=product.product_id,
+                    is_present=_state_value(raw_state),
+                    connected_at=_date_value(row.get(f"{prefix}_connected_at")) or _date_value(row.get("connected_at")),
+                    disconnected_at=_date_value(row.get(f"{prefix}_disconnected_at")) or _date_value(row.get("disconnected_at")),
+                    source_observation_id=observation.observation_id,
+                    data_mode=source.data_mode,
+                )
+            )
+            persisted_product_codes.add(product.code)
         note = row.get("note")
         for field, excerpt in row_sources.items():
             session.add(
@@ -619,15 +672,7 @@ def _create_profiles_from_rows(
 
 
 def _ensure_nbs_products(session: Session) -> dict[str, Product]:
-    result: dict[str, Product] = {}
-    for code, name, subtype in (("NBS-DMS", "ДМС", "DMS"), ("NBS-NS", "Несчастные случаи", "NS")):
-        product = session.scalar(select(Product).where(Product.code == code))
-        if product is None:
-            product = Product(code=code, product_kind="nbs", name=name, subtype=subtype)
-            session.add(product)
-            session.flush()
-        result[code] = product
-    return result
+    return ensure_product_catalog(session)
 
 
 def _state_value(value: Any) -> bool | None:
@@ -644,6 +689,19 @@ def _optional_int(value: Any) -> int | None:
     if value in {None, ""}:
         return None
     return int(value)
+
+
+def _optional_bool(value: Any) -> bool | None:
+    if value in {None, ""}:
+        return None
+    if isinstance(value, bool):
+        return value
+    normalized = str(value).strip().casefold().replace("ё", "е")
+    if normalized in {"true", "1", "да", "yes", "active", "активный", "активна"}:
+        return True
+    if normalized in {"false", "0", "нет", "no", "inactive", "неактивный", "не активный", "не активна"}:
+        return False
+    return None
 
 
 def _date_value(value: Any) -> date | None:

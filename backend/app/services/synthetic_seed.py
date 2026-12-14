@@ -23,6 +23,7 @@ from app.persistence.models import (
     SourceObservation,
     SyntheticClient,
 )
+from app.services.product_catalog import ensure_product_catalog
 
 GENERATOR_VERSION = "1"
 PACKAGE_NAME = "psb-dms-synthetic-demo"
@@ -377,20 +378,7 @@ def _add_case_evidence(
 
 
 def _ensure_products(session: Session) -> dict[str, Product]:
-    specifications = (
-        ("NBS-DMS", "nbs", "ДМС", "DMS"),
-        ("NBS-NS", "nbs", "Несчастные случаи", "NS"),
-        ("BANK-CONTEXT-SETTLEMENT", "bank", "Расчетный счет (контекст)", None),
-    )
-    result: dict[str, Product] = {}
-    for code, kind, name, subtype in specifications:
-        product = session.scalar(select(Product).where(Product.code == code))
-        if product is None:
-            product = Product(code=code, product_kind=kind, name=name, subtype=subtype)
-            session.add(product)
-            session.flush()
-        result[code] = product
-    return result
+    return ensure_product_catalog(session)
 
 
 def _persisted_state(value: str) -> bool | None:

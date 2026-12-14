@@ -15,7 +15,6 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "d3-force": "^3.0.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
@@ -23,7 +22,6 @@
     "@playwright/test": "^1.57.0",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.0",
-    "@types/d3-force": "^3.0.10",
     "@types/node": "^24.19.4",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",

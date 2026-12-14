@@ -8,13 +8,18 @@ describe("ExportDialog", () => {
     vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   });
 
-  it("lets a user choose graph format and fields before exporting the current snapshot", async () => {
+  it("offers filter based report formats and a separate graph export", async () => {
     render(<ExportDialog snapshotId="snap-1" filters={{}} filtersHash={"a".repeat(64)} groupBy="region" role="analysis" />);
 
-    expect(screen.getByLabelText("SVG")).toBeChecked();
-    expect(screen.getByLabelText("Группа")).toBeChecked();
-    fireEvent.click(screen.getByLabelText("Неизвестно"));
-    expect(screen.getByLabelText("Неизвестно")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: /Excel.*Сводка и полная таблица/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Без дополнительных фильтров")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /PPTX.*Слайд для презентации/ }));
+    expect(screen.getByRole("button", { name: /PPTX.*Слайд для презентации/ })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: /Excel.*Сводка и полная таблица/ }));
+    expect(screen.getByRole("button", { name: /Excel.*Сводка и полная таблица/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /Скачать отчёт Excel/ })).toBeEnabled();
+    fireEvent.click(screen.getByText("Скачать только граф"));
+    expect(screen.getByLabelText("Формат графа")).toHaveValue("png");
     expect(screen.getByText(/срез snap-1/i)).toBeInTheDocument();
   });
 });
