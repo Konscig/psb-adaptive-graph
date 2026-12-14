@@ -39,6 +39,7 @@ it("shows source quotations and retries confirmation with the same idempotency k
   render(<ImportWorkflow onSnapshotCreated={onSnapshotCreated} />);
   const upload = screen.getByLabelText("Файл с организациями");
   expect(upload).toHaveAttribute("accept", expect.stringContaining(".docx"));
+  expect(upload).toHaveAttribute("accept", expect.stringContaining(".tsv"));
   fireEvent.change(upload, { target: { files: [new File(["demo"], "memo.docx")] } });
   fireEvent.click(screen.getByRole("button", { name: "Загрузить и проверить" }));
   expect(await screen.findByText("Клиент: Демо-компания")).toBeVisible();

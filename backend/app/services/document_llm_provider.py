@@ -2,10 +2,12 @@
 
 import json
 import os
+import time
 from functools import lru_cache
 from hashlib import sha256
 from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -84,15 +86,30 @@ def request_document_fields(document: str) -> tuple[dict, dict[str, str | int]]:
             {"role": "user", "content": document},
         ],
     }, ensure_ascii=False).encode("utf-8")
-    try:
-        request = Request(endpoint, data=body, method="POST", headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        })
-        with build_opener(_NoRedirect()).open(request, timeout=45) as response:
-            data = response.read(_MAX_RESPONSE_BYTES + 1)
-    except (OSError, HTTPException, ValueError) as exc:
-        raise UploadParseError("DOCUMENT_LLM_UNAVAILABLE", "Модель извлечения недоступна. Повторите загрузку позже") from exc
+    request = Request(endpoint, data=body, method="POST", headers={
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    })
+    data = None
+    for attempt in range(3):
+        try:
+            with build_opener(_NoRedirect()).open(request, timeout=120) as response:
+                data = response.read(_MAX_RESPONSE_BYTES + 1)
+            break
+        except HTTPError as exc:
+            if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
+                time.sleep(2 ** (attempt + 1))
+                continue
+            raise UploadParseError("DOCUMENT_LLM_UNAVAILABLE", "Модель извлечения недоступна. Повторите загрузку позже") from exc
+        except (OSError, HTTPException) as exc:
+            if attempt < 2:
+                time.sleep(2 ** (attempt + 1))
+                continue
+            raise UploadParseError("DOCUMENT_LLM_UNAVAILABLE", "Модель извлечения недоступна. Повторите загрузку позже") from exc
+        except ValueError as exc:
+            raise UploadParseError("DOCUMENT_LLM_UNAVAILABLE", "Модель извлечения недоступна. Повторите загрузку позже") from exc
+    if data is None:
+        raise UploadParseError("DOCUMENT_LLM_UNAVAILABLE", "Модель извлечения недоступна. Повторите загрузку позже")
 
     try:
         if len(data) > _MAX_RESPONSE_BYTES:

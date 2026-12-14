@@ -243,6 +243,15 @@ def _verify_response(responses, fragments: list[Fragment], issues: list) -> tupl
     for scope, reference in references.items():
         scopes_by_id[reference.client_id].add(scope)
 
+    alias_labels = {
+        _normalize_header(alias)
+        for aliases in _ALIASES.values() for alias in aliases
+    } | {_normalize_header(label) for label in _SNAPSHOT_DATE_LABELS}
+    fragments_by_table: dict[str, list[Fragment]] = defaultdict(list)
+    for fragment in fragments:
+        if fragment.table:
+            fragments_by_table[fragment.table].append(fragment)
+
     date_candidates = [candidate for candidate in date_candidates if candidate.locator not in excluded_locators]
     date_candidates.extend(Candidate("snapshot_date", cell.text, cell.locator, cell.text, label.locator)
                            for cell, label in register_dates(fragments, _SNAPSHOT_DATE_LABELS))
@@ -275,6 +284,19 @@ def _verify_response(responses, fragments: list[Fragment], issues: list) -> tupl
             issues.append(_issue("DOCUMENT_CLIENT_UNVERIFIED", "error", number, "source_client_id",
                                  "В строке извлечения нет однозначной ссылки на ID клиента"))
         scopes = next(iter(anchors.values())) if len(anchors) == 1 else set()
+        if len(anchors) == 1:
+            for table_fragments in fragments_by_table.values():
+                if len({fragment.column for fragment in table_fragments}) > 2:
+                    continue
+                if any(fragment.scope in references for fragment in table_fragments):
+                    continue
+                authorized_row = any(fragment.scope in scopes for fragment in table_fragments)
+                labeled_card = any(
+                    fragment.column == 1 and _normalize_header(fragment.text) in alias_labels
+                    for fragment in table_fragments
+                )
+                if authorized_row or labeled_card:
+                    scopes = scopes | {fragment.scope for fragment in table_fragments}
         values, evidence, _ = _resolve(candidates, by_locator, issues, number, scopes, references, policy.selected)
         _check_disconnection(values, evidence, issues, number)
         rows.append(values)
@@ -460,7 +482,7 @@ def _is_snapshot_date(label: str, statement: str, value: str) -> bool:
 
 
 def _tokens(text: str) -> set[str]:
-    return {word.strip(_PUNCTUATION) for word in text.casefold().split()}
+    return {word.strip(_PUNCTUATION) for word in text.casefold().replace("_", " ").split()}
 
 
 def _has_exact_value(quote: str, value: str) -> bool:
@@ -512,7 +534,12 @@ def _direct_product_state(candidate, value, statement, label, product):
         return None
     checked = _normalize_header(statement).strip(".!; ")
     if label:
-        return canonical if _LEGAL_STATES.get(checked) == canonical else None
+        if _LEGAL_STATES.get(checked) == canonical:
+            return canonical
+        first = checked.split(maxsplit=1)[0].strip(_PUNCTUATION) if checked else ""
+        if canonical in {"absent", "disconnected"} and _LEGAL_STATES.get(first) == canonical:
+            return canonical
+        return None
     parts = checked.split(maxsplit=1)
     if len(parts) != 2 or parts[0].strip(_PUNCTUATION) not in _PRODUCT[product]:
         return None

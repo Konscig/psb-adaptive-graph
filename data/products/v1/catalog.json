@@ -21,7 +21,7 @@
     {"code":"NBS-INS-14","kind":"nbs","name":"Дебиторская задолженность","category":"Страхование","source_label":"Дебиторская задолженность","source_cell":"данные!B19","aliases":[]},
     {"code":"NBS-INS-15","kind":"nbs","name":"Терроризм и диверсии","category":"Страхование","source_label":"Терроризм и диверсии","source_cell":"данные!B20","aliases":[]},
     {"code":"NBS-INS-16","kind":"nbs","name":"Залоги","category":"Страхование","source_label":"Залоги","source_cell":"данные!B21","aliases":[]},
-    {"code":"BANK-CONTEXT-SETTLEMENT","kind":"bank","name":"Расчетный счет (основной)","category":"Банковские продукты","source_label":"расчетный счет (основной)","source_cell":"данные!O3","aliases":["synthetic-settlement-account"]},
+    {"code":"BANK-CONTEXT-SETTLEMENT","kind":"bank","name":"Расчетный счет (основной)","category":"Банковские продукты","source_label":"расчетный счет (основной)","source_cell":"данные!O3","aliases":["synthetic-settlement-account","расчетный счет","р/с","рко"]},
     {"code":"BANK-FACTORING-DOMESTIC","kind":"bank","name":"Факторинг внутренний","category":"Банковские продукты","source_label":"факторинг внутренний","source_cell":"данные!O4","aliases":[]},
     {"code":"BANK-FACTORING-INTERNATIONAL","kind":"bank","name":"Факторинг международный","category":"Банковские продукты","source_label":"факторинг международный","source_cell":"данные!O5","aliases":[]},
     {"code":"BANK-LEASING","kind":"bank","name":"Лизинг","category":"Банковские продукты","source_label":"лизинг","source_cell":"данные!O6","aliases":[]},

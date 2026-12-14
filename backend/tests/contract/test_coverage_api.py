@@ -47,7 +47,10 @@ def test_graph_returns_summary_legend_filters_and_hash(api_client, db_session):
     assert {"nodes", "edges", "aggregates", "legend", "applied_filters", "filters_hash", "excluded_by_unknown", "truncated"} <= body.keys()
     assert body["applied_filters"]["regional_centers"] == [profile.region]
     assert len(body["filters_hash"]) == 64
-    assert all(node["dms_state"] == "absent" for node in body["nodes"] if node["type"] == "client")
+    assert all(
+        next(item["state"] for item in node["product_states"] if item["code"] == "NBS-DMS") == "absent"
+        for node in body["nodes"] if node["type"] == "client"
+    )
     assert all(edge["type"] != "uses_product" for edge in body["edges"])
     assert {item["state"] for item in body["legend"]} >= {"present", "absent", "disconnected", "unknown"}
     events = list(db_session.scalars(select(SystemEvent).where(SystemEvent.event_type == "coverage.run")))

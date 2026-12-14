@@ -43,6 +43,38 @@ def test_csv_parser_supports_semicolon_utf8_and_retains_row_numbers() -> None:
     assert parsed.row_numbers == [2]
 
 
+def test_tsv_parser_uses_tab_delimiter_and_retains_row_numbers() -> None:
+    parsed = parse_upload(
+        "clients.tsv",
+        "Client ID\tName\tDMS\nDEMO-001\tООО \"Синтетика\"\tabsent\n".encode("utf-8"),
+    )
+
+    assert parsed.delimiter == "\t"
+    assert parsed.columns == ["Client ID", "Name", "DMS"]
+    assert parsed.rows == [{"Client ID": "DEMO-001", "Name": 'ООО "Синтетика"', "DMS": "absent"}]
+    assert parsed.row_numbers == [2]
+
+
+def test_russian_headers_map_dates_and_note_and_warn_about_unmapped_columns(db_session) -> None:
+    content = (
+        "ID клиента,Наименование,ДМС,НС,ДМС подключен,ДМС отключен,Заметка КМ,Дата среза,manager\n"
+        "DEMO-001,ООО Синтетика,disconnected,absent,2024-03-15,2026-08-15,Заметка КМ,2026-12-01,Иванова\n"
+    ).encode("utf-8")
+    result = preview_import(db_session, filename="notes.csv", content=content)
+
+    assert result["can_confirm"] is True
+    mapping = result["proposed_mapping"]
+    assert mapping["dms_connected_at"] == "ДМС подключен"
+    assert mapping["dms_disconnected_at"] == "ДМС отключен"
+    assert mapping["note"] == "Заметка КМ"
+    assert result["rows"][0]["dms_connected_at"] == "2024-03-15"
+    assert result["rows"][0]["dms_disconnected_at"] == "2026-08-15"
+    assert result["rows"][0]["note"] == "Заметка КМ"
+    assert "UNMAPPED_COLUMNS" in result["warnings"]
+    warning = next(issue for issue in result["issues"] if issue["code"] == "UNMAPPED_COLUMNS")
+    assert "manager" in warning["message"]
+
+
 def test_xlsx_parser_reads_values_without_evaluating_formulas() -> None:
     parsed = parse_upload("clients.xlsx", xlsx_bytes())
 

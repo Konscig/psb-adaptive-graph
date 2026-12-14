@@ -2991,6 +2991,22 @@ h1 {
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .redesigned-evidence-panel { display: grid; gap: 10px; }
 .redesigned-evidence-panel > .field-hint { margin: -4px 0 0; }
+.workspace-content--cards { display: flex; flex-direction: column; overflow: hidden; }
+.workspace-content--cards .coverage-dashboard.cards-view { display: flex; flex: 1 1 auto; flex-direction: column; align-content: stretch; width: 100%; min-height: 0; }
+.workspace-content--cards .cards-view > * { flex: 0 0 auto; }
+.workspace-content--cards .cards-view > .redesigned-evidence-panel { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.workspace-content--cards .redesigned-evidence-panel > * { flex: 0 0 auto; }
+.workspace-content--cards .redesigned-evidence-panel > .evidence-card-layout { flex: 1 1 auto; min-height: 0; overflow: hidden; align-items: stretch; }
+.workspace-content--cards .evidence-card-list { min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; scrollbar-color: #b7c8da transparent; scrollbar-width: thin; }
+.workspace-content--cards .redesigned-card-detail { min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 10px; scrollbar-color: #b7c8da transparent; scrollbar-width: thin; }
+@media (max-width: 720px) {
+  .workspace-content--cards { display: block; overflow: visible; }
+  .workspace-content--cards .coverage-dashboard.cards-view,
+  .workspace-content--cards .cards-view > .redesigned-evidence-panel { display: grid; }
+  .workspace-content--cards .redesigned-evidence-panel > .evidence-card-layout { overflow: visible; }
+  .workspace-content--cards .evidence-card-list,
+  .workspace-content--cards .redesigned-card-detail { height: auto; max-height: none; overflow: visible; padding-right: 0; }
+}
 .redesigned-card-detail { display: grid; align-content: start; gap: 10px; }
 .redesigned-card-detail .section-heading { align-items: flex-start; }
 .redesigned-card-detail h4 { margin: 3px 0 0; color: #354e68; font-size: 12px; }

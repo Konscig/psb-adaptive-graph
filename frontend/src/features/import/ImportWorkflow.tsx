@@ -24,6 +24,7 @@ const MAPPABLE_FIELDS = [
   ["bank_product", "Банковский продукт", false],
   ["bank_product_state", "Состояние банковского продукта", false],
   ["bank_product_present", "Продукт есть у клиента", false],
+  ["bank_product_context", "Банковский контекст", false],
   ["connected_at", "Дата подключения продукта", false],
   ["disconnected_at", "Дата отключения продукта", false],
   ["is_active", "Активность клиента", false],
@@ -166,7 +167,7 @@ export function ImportWorkflow({ onSnapshotCreated }: { onSnapshotCreated?: (sna
           <span id="import-file-label">Файл с организациями</span>
           <input
             type="file"
-            accept=".csv,.xlsx,.docx,.pdf"
+            accept=".csv,.tsv,.xlsx,.docx,.pdf"
             aria-labelledby="import-file-label"
             aria-describedby="import-file-formats"
             disabled={busy}
@@ -179,7 +180,7 @@ export function ImportWorkflow({ onSnapshotCreated }: { onSnapshotCreated?: (sna
               setConfirmed("");
             }}
           />
-          <small id="import-file-formats">CSV, XLSX, DOCX или PDF с текстовым слоем · до 10 МБ. Для извлечения моделью нужен файл из утверждённого демонабора.</small>
+          <small id="import-file-formats">CSV, TSV, XLSX, DOCX или PDF с текстовым слоем · до 10 МБ. Для извлечения моделью нужен файл из утверждённого демонабора.</small>
         </label>
         {file?.name.toLowerCase().endsWith(".xlsx") && (
           <label className="field">

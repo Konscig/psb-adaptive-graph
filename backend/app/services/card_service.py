@@ -28,6 +28,7 @@ from app.persistence.models import (
 )
 from app.services.coverage_service import CoverageError, CoverageSelection, select_coverage_clients
 from app.services.event_service import record_event
+from app.services.product_catalog import load_product_catalog
 from app.services.product_recommendations import model_hypotheses, recommend_products
 
 RULES_VERSION = "1"
@@ -257,8 +258,9 @@ def _build_cards(
         product.code: product
         for product in session.scalars(select(Product).where(Product.code.in_(selected_codes)))
     }
+    recommendation_codes = [item["code"] for item in load_product_catalog()]
     recommendations_by_client = {
-        client["source_client_id"]: recommend_products(client, peers, selected_codes)
+        client["source_client_id"]: recommend_products(client, peers, recommendation_codes)
         for client in candidate_clients
     }
     model_questions = model_hypotheses([
@@ -345,6 +347,7 @@ def _build_cards(
             "snapshot_version": snapshot.version,
             "profile": {
                 "display_name": profile.display_name,
+                "inn": client.get("inn"),
                 "region": profile.region,
                 "segment": profile.segment,
                 "city": profile.city,

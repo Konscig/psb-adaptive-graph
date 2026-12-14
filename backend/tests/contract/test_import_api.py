@@ -154,6 +154,106 @@ def test_revision_key_creates_one_child_snapshot(api_client):
     assert {item["snapshot_id"] for item in all_snapshots} == {source["snapshot_id"], first.json()["snapshot_id"]}
 
 
+def test_structured_import_creates_verified_evidence_and_reflects_bank_context(api_client, db_session):
+    from app.persistence.models import EvidenceCard, EvidenceItem
+
+    response = api_client.post(
+        "/api/v1/imports/preview",
+        headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000"},
+        files={"file": (
+            "clients.csv",
+            "Client ID,INN,Name,DMS,Region,Employee Count,Note,Bank Product Context,Snapshot date\n"
+            "DEMO-001,DEMO-0000000000,First,absent,North,310,Готовы обсудить ДМС,"
+            "\"Зарплатный проект ПСБ, расчётный счёт\",2026-11-30\n",
+            "text/csv",
+        )},
+    )
+    preview = response.json()
+    assert response.status_code == 201 and preview["can_confirm"], preview["issues"]
+    headers = {
+        "host": "127.0.0.1",
+        "origin": "http://127.0.0.1:8000",
+        "Idempotency-Key": "structured-evidence-test",
+    }
+    snapshot_response = api_client.post(
+        "/api/v1/snapshots",
+        headers=headers,
+        json={
+            "preview_id": preview["preview_id"],
+            "column_mapping": preview["proposed_mapping"],
+            "snapshot_date": "2026-11-30",
+            "accepted_warnings": preview["warnings"],
+            "demo_role": "administrator",
+        },
+    )
+    assert snapshot_response.status_code == 201, snapshot_response.json()
+    snapshot_id = snapshot_response.json()["snapshot_id"]
+
+    cards_response = api_client.post(
+        "/api/v1/card-runs",
+        headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000"},
+        json={"snapshot_id": snapshot_id, "filters": {"product_codes": ["NBS-DMS"]}, "rules_version": "1"},
+    )
+    assert cards_response.status_code == 201
+    card_id = cards_response.json()["cards"][0]["card_id"]
+    card = api_client.get(f"/api/v1/cards/{card_id}", headers={"host": "127.0.0.1"}).json()
+    payload = card["card_payload"]
+    facts = {fact["kind"]: fact for fact in payload["facts"]}
+    assert facts["employee_count"]["values"] == [310]
+    assert facts["region"]["values"] == ["North"]
+    assert facts["note"]["values"] == ["Готовы обсудить ДМС"]
+    assert all(evidence["link_status"] == "verified" for fact in payload["facts"] for evidence in fact["evidence"])
+    assert facts["employee_count"]["evidence"][0]["locator"] == "row:2:employee_count"
+    assert payload["profile"]["inn"] == "DEMO-0000000000"
+    assert any(item["code"] == "BANK-PAYROLL" and item["state"] == "present" for item in payload["products"]) is False
+
+    graph = api_client.get(
+        f"/api/v1/coverage/graph?snapshot_id={snapshot_id}&product_code=BANK-PAYROLL",
+        headers={"host": "127.0.0.1"},
+    ).json()
+    assert graph["product_summaries"][0]["present"] == 1
+    assert len(list(db_session.scalars(select(EvidenceItem)))) > 0
+    assert len(list(db_session.scalars(select(EvidenceCard)))) == 1
+
+
+def test_note_bank_context_is_extracted_only_for_explicit_current_use(api_client, db_session):
+    from app.persistence.models import ClientSnapshotProfile
+
+    def preview_and_confirm(fragment, key):
+        response = api_client.post(
+            "/api/v1/imports/preview",
+            headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000"},
+            files={"file": (
+                "clients.csv",
+                "Client ID,INN,Name,DMS,Note,Snapshot date\n"
+                f"DEMO-001,DEMO-0000000000,First,absent,\"{fragment}\",2026-11-30\n",
+                "text/csv",
+            )},
+        )
+        preview = response.json()
+        assert response.status_code == 201 and preview["can_confirm"], preview["issues"]
+        snapshot = api_client.post(
+            "/api/v1/snapshots",
+            headers={"host": "127.0.0.1", "origin": "http://127.0.0.1:8000", "Idempotency-Key": key},
+            json={
+                "preview_id": preview["preview_id"],
+                "column_mapping": preview["proposed_mapping"],
+                "snapshot_date": "2026-11-30",
+                "accepted_warnings": preview["warnings"],
+                "demo_role": "administrator",
+            },
+        )
+        assert snapshot.status_code == 201, snapshot.json()
+        return db_session.query(ClientSnapshotProfile).filter_by(snapshot_id=UUID(snapshot.json()["snapshot_id"])).one()
+
+    profile = preview_and_confirm("ЗП и лизинг в ПСБ; базовое РКО", "note-context")
+    assert set(profile.attributes_json["bank_product_context"]) == {
+        "BANK-PAYROLL", "BANK-LEASING", "BANK-CONTEXT-SETTLEMENT",
+    }
+    profile2 = preview_and_confirm("Переводят ЗП в ПСБ", "note-context-progress")
+    assert "bank_product_context" not in profile2.attributes_json
+
+
 def test_revision_requires_an_explicit_disconnection_date(api_client, db_session):
     from app.persistence.models import ClientProductState, ClientSnapshotProfile, Product
     from sqlalchemy import select

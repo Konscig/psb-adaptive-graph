@@ -300,7 +300,7 @@ export function CoverageDashboard({
   }
 
   return (
-    <section className="coverage-dashboard redesigned-dashboard" aria-labelledby="coverage-title">
+    <section className={`coverage-dashboard redesigned-dashboard${section === "cards" ? " cards-view" : ""}`} aria-labelledby="coverage-title">
       {section !== "history" && section !== "import" && (
         <>
           <div className="dashboard-controls">

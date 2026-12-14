@@ -139,7 +139,7 @@ export function createCardRun(snapshotId: string, filters: Record<string, unknow
   return request<CardRun>("/api/v1/card-runs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ snapshot_id: snapshotId, filters, rules_version: "4", demo_role: demoRole }),
+    body: JSON.stringify({ snapshot_id: snapshotId, filters, rules_version: "1", demo_role: demoRole }),
   });
 }
 

@@ -37,7 +37,10 @@ def test_public_search_uses_labeled_official_cache_when_network_fails(monkeypatc
 
 
 def test_graph_records_model_selected_tool_and_validates_proposals(monkeypatch):
-    context = _context(states={"NBS-DMS": {"state": "present"}})
+    context = _context(states={"NBS-DMS": {"state": "present"}, "BANK-GUARANTEE": {"state": "absent"}})
+    context.card.card_payload["facts"] = [
+        {"kind": "note", "values": ["Клиент уточнил потребность в банковской гарантии."], "evidence": []},
+    ]
     monkeypatch.setattr(company_agent.AgentContext, "load", lambda *args: context)
     def fake_tool(_context, name, args):
         if name == "get_company_profile":
@@ -87,6 +90,90 @@ def test_valid_first_model_json_skips_extra_completion(monkeypatch):
     assert result["trace"][-1]["node"] == "finalize"
 
 
+def test_ungrounded_products_and_negative_note_mentions_are_filtered():
+    context = _context(states={
+        "NBS-DMS": {"state": "absent"},
+        "NBS-NS": {"state": "absent"},
+        "BANK-CONTEXT-SETTLEMENT": {"state": "not_observed"},
+    })
+    context.card.card_payload = {
+        "snapshot_date": "2026-12-01",
+        "facts": [{"kind": "note", "values": ["Корпоративный ДМС не оформляли, готовы обсудить. НС не приоритет."], "evidence": []}],
+        "product_recommendations": [{"product_code": "NBS-NS"}],
+    }
+    draft = company_agent.AgentDraft(
+        summary="По заметке менеджера компания готова обсудить ДМС; НС не приоритет.",
+        proposals=[
+            {"product_code": "NBS-NS", "reason": "НС не подключён, есть похожие компании.", "question": "Обсудить ли НС?"},
+            {"product_code": "NBS-DMS", "reason": "По заметке компания готова обсудить ДМС.", "question": "Когда назначить расчёт ДМС?"},
+            {"product_code": "BANK-CONTEXT-SETTLEMENT", "reason": "Базовый расчётный счёт.", "question": "Нужен ли расчётный счёт?"},
+        ],
+        uncertainties=[],
+    )
+    result = company_agent._normalise(context, draft, "succeeded", [], "analysis")
+    assert [item["product_code"] for item in result["proposals"]] == ["NBS-DMS"]
+    assert result["proposals"][0]["reason"].startswith("По заметке")
+
+
+def test_grounded_note_candidate_is_added_when_model_omits_it():
+    context = _context(states={"NBS-DMS": {"state": "absent"}, "NBS-NS": {"state": "absent"}})
+    context.card.card_payload = {
+        "snapshot_date": "2026-12-01",
+        "facts": [{"kind": "note", "values": ["Корпоративный ДМС не оформляли, готовы рассмотреть расчёт на Q1 2027."], "evidence": []}],
+        "product_recommendations": [],
+    }
+    draft = company_agent.AgentDraft(
+        summary="Компания обсуждала только общие условия обслуживания.",
+        proposals=[], uncertainties=[],
+    )
+    result = company_agent._normalise(context, draft, "succeeded", [], "analysis")
+    assert [item["product_code"] for item in result["proposals"]] == ["NBS-DMS"]
+    assert "по заметке менеджера" in result["proposals"][0]["reason"].lower()
+    assert "2027" in result["proposals"][0]["reason"]
+    assert "2027" not in result["summary"]
+
+
+def test_summary_mentioning_unplanned_products_falls_back_to_facts_and_proposals():
+    context = _context(states={"NBS-DMS": {"state": "absent"}})
+    context.card.card_payload = {
+        "snapshot_date": "2026-12-01",
+        "facts": [
+            {"kind": "city", "values": ["Москва"], "evidence": []},
+            {"kind": "employee_count", "values": [310], "evidence": []},
+            {"kind": "note", "values": ["Готовы рассмотреть расчёт ДМС."], "evidence": []},
+        ],
+        "product_recommendations": [],
+    }
+    draft = company_agent.AgentDraft(
+        summary="Компания может быть заинтересована в расчётном счёте, лизинге и ДМС.",
+        proposals=[], uncertainties=[],
+    )
+    result = company_agent._normalise(context, draft, "succeeded", [], "analysis")
+    assert "расчётном счёте" not in result["summary"]
+    assert "310" in result["summary"]
+    assert "ДМС" in result["summary"]
+
+
+def test_hallucinated_date_is_not_returned_in_summary():
+    context = _context(states={"NBS-DMS": {"state": "present"}})
+    context.card.card_payload = {
+        "snapshot_date": "2026-12-01",
+        "profile": {"city": "Москва"},
+        "facts": [
+            {"kind": "employee_count", "values": [410], "evidence": []},
+            {"kind": "dms_connected_at", "values": ["2026-09-22"], "evidence": []},
+        ],
+        "verified_sources": [],
+    }
+    draft = company_agent.AgentDraft(
+        summary="Компания подключила ДМС 2022-09-22 и рассматривает расширение пакета.",
+        proposals=[], uncertainties=[],
+    )
+    result = company_agent._normalise(context, draft, "succeeded", [], "analysis")
+    assert "2022" not in result["summary"]
+    assert "410" in result["summary"]
+
+
 def test_long_model_summary_is_bounded_before_validation():
     raw = json.dumps({"summary": "Подтверждённое наблюдение. " * 20, "proposals": [], "uncertainties": []}, ensure_ascii=False)
     draft = company_agent._read_draft(raw)
@@ -101,10 +188,34 @@ def test_confirmed_facts_have_human_labels_without_duplicate_statuses():
         {"kind": "city", "values": ["Листоград"], "evidence": []},
         {"kind": "dms_state", "values": ["present"], "evidence": []},
         {"kind": "employee_count", "values": [143], "evidence": []},
+        {"kind": "region", "values": ["Северный"], "evidence": []},
+        {"kind": "note", "values": ["Готовы обсудить ДМС."], "evidence": []},
     ]
     facts, _ = company_agent._facts_and_sources(context, [])
     assert facts == [
         {"label": "Город", "value": "Листоград", "source_ids": []},
         {"label": "Численность сотрудников", "value": "143", "source_ids": []},
+        {"label": "Регион", "value": "Северный", "source_ids": []},
+        {"label": "Заметка менеджера", "value": "Готовы обсудить ДМС.", "source_ids": []},
     ]
     assert "нет записи о подключении" in company_agent._human_text("not_observed", context.catalog)
+
+
+def test_peer_comparison_exposes_state_breakdown_instead_of_treating_missing_as_absent():
+    client = {"client_id": "client-1", "source_client_id": "DEMO-001", "display_name": "Компания",
+              "segment": "СБ", "activity_type": "Машиностроение", "product_states": {}}
+    peer_absent = {"client_id": "client-2", "source_client_id": "DEMO-002", "segment": "СБ",
+                   "activity_type": "Энергетика", "product_states": {"BANK-GUARANTEE": {"state": "absent"}}}
+    peer_missing = {"client_id": "client-3", "source_client_id": "DEMO-003", "segment": "СБ",
+                    "activity_type": "Торговля", "product_states": {}}
+    peer_present = {"client_id": "client-4", "source_client_id": "DEMO-004", "segment": "КБ",
+                    "activity_type": "Машиностроение", "product_states": {"BANK-GUARANTEE": {"state": "present"}}}
+    card = SimpleNamespace(client_id="client-1", snapshot_id="snapshot-1", card_payload={})
+    context = SimpleNamespace(card=card, company=client, clients=[client, peer_absent, peer_missing, peer_present],
+                              catalog=[{"code": "BANK-GUARANTEE", "name": "БГ", "kind": "bank", "category": "Банковские"}])
+    result = agent_tools.execute_tool(context, "compare_similar_companies", {"product_code": "BANK-GUARANTEE"})
+    assert result["comparable_count"] == 3
+    assert result["present_count"] == 1
+    assert result["state_counts"] == {"present": 1, "absent": 1, "disconnected": 0, "unknown": 0, "not_observed": 1}
+    assert result["observed_count"] == 2
+    assert "не означают отсутствие" in result["note"]

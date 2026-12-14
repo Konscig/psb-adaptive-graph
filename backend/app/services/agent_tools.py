@@ -41,9 +41,11 @@ class CompanyProfileOutput(BaseModel):
     source_client_id: str
     profile: dict[str, Any]
     facts: list[dict[str, Any]]
+    manager_notes: list[str] = Field(default_factory=list)
     verified_sources: list[FactSource]
     information_gaps: list[str]
     contradictions: list[dict[str, Any]]
+    recommendations: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CatalogProduct(BaseModel):
@@ -53,10 +55,13 @@ class CatalogProduct(BaseModel):
     category: str | None = None
     description: str
     client_state: Literal["present", "absent", "disconnected", "unknown", "not_observed"]
+    connected_at: str | None = None
+    disconnected_at: str | None = None
 
 
 class ProductCatalogOutput(BaseModel):
     meaning: str
+    catalog_size: int = 0
     products: list[CatalogProduct]
 
 
@@ -65,6 +70,9 @@ class PeerComparisonOutput(BaseModel):
     comparable_count: int
     present_count: int
     examples: list[str]
+    state_counts: dict[str, int] = Field(default_factory=dict)
+    observed_count: int = 0
+    note: str = ""
 
 
 class PublicResult(BaseModel):
@@ -82,9 +90,9 @@ class PublicSearchOutput(BaseModel):
 
 
 TOOL_CONTRACTS: dict[str, tuple[type[ToolInput], type[BaseModel], str]] = {
-    "get_company_profile": (NoArguments, CompanyProfileOutput, "Профиль этой компании, подтверждённые факты, источники и пробелы. Используй для вопросов о компании, отрасли и основаниях."),
-    "get_product_catalog_and_states": (NoArguments, ProductCatalogOutput, "Все продукты банка как JSON с описаниями и отдельным состоянием у клиента. Каталог не означает подключение."),
-    "compare_similar_companies": (ProductCodeInput, PeerComparisonOutput, "Для указанного продукта: число похожих компаний и сколько из них имеют подтверждённое подключение."),
+    "get_company_profile": (NoArguments, CompanyProfileOutput, "Профиль этой компании, подтверждённые факты, источники, пробелы и рассчитанные темы для обсуждения. Используй для вопросов о компании, отрасли и основаниях."),
+    "get_product_catalog_and_states": (NoArguments, ProductCatalogOutput, "Все банковские и небанковские продукты банка как JSON с описаниями и отдельным состоянием у клиента. Каталог не означает подключение."),
+    "compare_similar_companies": (ProductCodeInput, PeerComparisonOutput, "Для указанного продукта: сколько похожих компаний имеют запись о каждом состоянии и сколько подтверждённо подключены. not_observed и unknown не равны отсутствию."),
     "search_public_product": (ProductCodeInput, PublicSearchOutput, "Ищет официальную страницу продукта ПСБ. В сеть передаётся только название продукта, без данных компании. Может вернуть ранее проверенную ссылку."),
 }
 
@@ -171,16 +179,24 @@ def execute_tool(context: AgentContext, name: str, arguments: dict[str, Any] | N
         result = {"company": company["display_name"], "source_client_id": company["source_client_id"],
                   "profile": payload.get("profile", {}),
                   "facts": [{"kind": fact.get("kind"), "values": fact.get("values", [])} for fact in payload.get("facts", [])],
+                  "manager_notes": [
+                      str(value) for fact in payload.get("facts", []) if fact.get("kind") == "note"
+                      for value in fact.get("values", []) if value is not None
+                  ],
                   "verified_sources": [{"source_name": item.get("source_name"), "locator": item.get("locator"),
                                         "excerpt": item.get("exact_excerpt"), "as_of_date": item.get("as_of_date")}
                                        for item in payload.get("verified_sources", [])[:24]],
                   "information_gaps": payload.get("information_gaps", []),
-                  "contradictions": payload.get("contradictions", [])}
+                  "contradictions": payload.get("contradictions", []),
+                  "recommendations": payload.get("product_recommendations", [])[:12]}
     elif name == "get_product_catalog_and_states":
         result = {"meaning": "Каталог банка. Только client_state=present означает записанное подключение у компании.",
+                  "catalog_size": len(context.catalog),
                   "products": [{"code": item["code"], "name": item["name"], "kind": item["kind"],
                                 "category": item.get("category"), "description": product_guide(item["code"])[0],
-                                "client_state": states.get(item["code"], {}).get("state", "not_observed")}
+                                "client_state": states.get(item["code"], {}).get("state", "not_observed"),
+                                "connected_at": states.get(item["code"], {}).get("connected_at"),
+                                "disconnected_at": states.get(item["code"], {}).get("disconnected_at")}
                                for item in context.catalog]}
     else:
         code = parsed.product_code
@@ -190,9 +206,20 @@ def execute_tool(context: AgentContext, name: str, arguments: dict[str, Any] | N
         if name == "compare_similar_companies":
             peers = [item for item in context.clients if item["client_id"] != context.card.client_id and
                      (item.get("segment") == company.get("segment") or item.get("activity_type") == company.get("activity_type"))]
-            present = [item for item in peers if item.get("product_states", {}).get(code, {}).get("state") == "present"]
+            state_counts = {state: 0 for state in ("present", "absent", "disconnected", "unknown", "not_observed")}
+            present = []
+            for item in peers:
+                state = item.get("product_states", {}).get(code, {}).get("state", "not_observed")
+                if state not in state_counts:
+                    state = "unknown"
+                state_counts[state] += 1
+                if state == "present":
+                    present.append(item)
+            observed_count = len(peers) - state_counts["not_observed"]
             result = {"product_code": code, "comparable_count": len(peers), "present_count": len(present),
-                      "examples": [item["source_client_id"] for item in present[:5]]}
+                      "examples": [item["source_client_id"] for item in present[:5]],
+                      "state_counts": state_counts, "observed_count": observed_count,
+                      "note": "Учитываются записи текущего среза. not_observed и unknown не означают отсутствие продукта."}
         else:
             description = product_guide(code)[0]
             query = description if not description.startswith("Описание и условия") else catalog_item["name"]

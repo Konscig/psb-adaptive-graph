@@ -61,7 +61,7 @@ export default function App() {
           </div>
           <span className="data-badge">СИНТЕТИЧЕСКИЕ ДАННЫЕ</span>
         </header>
-        <div className="workspace-content">
+        <div className={`workspace-content${section === "cards" ? " workspace-content--cards" : ""}`}>
           <CoverageDashboard role={role} section={section} onNavigate={(nextSection) => setSection(nextSection)} />
         </div>
       </div>

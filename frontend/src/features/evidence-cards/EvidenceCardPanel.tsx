@@ -14,9 +14,12 @@ const STATE_LABELS: Record<ProductState, { label: string; tone: string }> = {
 };
 
 const FACT_LABELS: Record<string, string> = {
-  city: "Город", client_name: "Название компании", source_client_id: "ID клиента",
-  segment: "Сегмент", activity_type: "Вид деятельности", employee_count: "Численность сотрудников",
-  dms_connected_at: "ДМС подключён с", dms_state: "ДМС", ns_state: "Страхование от НС",
+  city: "Город", region: "Регион", inn: "ИНН", client_name: "Название компании",
+  source_client_id: "ID клиента", segment: "Сегмент", activity_type: "Вид деятельности",
+  employee_count: "Численность сотрудников", dms_connected_at: "ДМС подключён с",
+  dms_disconnected_at: "ДМС отключён с", ns_connected_at: "НС подключён с",
+  ns_disconnected_at: "НС отключён с", dms_state: "ДМС", ns_state: "Страхование от НС",
+  bank_product_context: "Банковский контекст", note: "Заметка менеджера",
   warning: "Предупреждение", risk: "Риск", concern: "Замечание", restriction: "Ограничение",
 };
 const factLabel = (kind: string) => FACT_LABELS[kind] ?? "Сведение из источника";
@@ -99,6 +102,7 @@ export function EvidenceCardPanel({
   const products = selected?.card_payload.products ?? [];
   const profile = selected?.card_payload.profile ?? {};
   const profileItems = [
+    { label: "ИНН", value: profile.inn },
     { label: "Региональный центр", value: profile.region }, { label: "Сегмент", value: profile.segment },
     { label: "Город", value: profile.city }, { label: "Вид деятельности", value: profile.activity_type },
     { label: "Сотрудники", value: profile.employee_count },
@@ -129,7 +133,7 @@ export function EvidenceCardPanel({
               ))}
             </nav>
             {selected && (
-              <article className="evidence-card-detail redesigned-card-detail" aria-labelledby="evidence-card-name">
+              <article key={selected.card_id} className="evidence-card-detail redesigned-card-detail" aria-labelledby="evidence-card-name">
                 <div className="section-heading">
                   <div><p className="eyebrow">{selected.source_client_id} · синтетический профиль</p><h3 id="evidence-card-name">{selected.display_name}</h3></div>
                   <span className="card-source-version">Срез {selected.card_payload.snapshot_date} · v{selected.card_payload.snapshot_version}</span>
@@ -148,7 +152,7 @@ export function EvidenceCardPanel({
                   {products.length === 0 && <p className="field-hint">Состояния продуктов не сохранены для этой карточки.</p>}
                 </div>
                 <p className="field-hint">«Нет записи» и «Статус не указан» не означают, что продукт отсутствует у клиента.</p>
-                <CompanyAgentPanel key={selected.card_id} cardId={selected.card_id} initial={selected.card_payload.agent_analysis} />
+                <CompanyAgentPanel cardId={selected.card_id} initial={selected.card_payload.agent_analysis} />
                 <details className="card-primary-evidence"><summary>Первичные факты и источники ({selected.card_payload.facts.length})</summary>
                   {selected.card_payload.facts.length ? selected.card_payload.facts.map((fact, index) => (
                     <section className="card-fact" key={`${fact.kind}-${index}`}>
@@ -160,7 +164,7 @@ export function EvidenceCardPanel({
                   {selected.card_payload.uncertain_evidence.length > 0 && <><h5>Привязка не подтверждена</h5><ul>{selected.card_payload.uncertain_evidence.map((item) => <li key={item.evidence_id}>{factLabel(item.kind)}: источник не включён в подтверждённые факты.</li>)}</ul></>}
                   {selected.card_payload.information_gaps.length > 0 && <><h5>Пробелы в записи</h5><ul>{selected.card_payload.information_gaps.map((gap) => <li key={gap}>{gapLabel(gap, products)}</li>)}</ul></>}
                 </details>
-                <CardFeedbackForm key={selected.card_id} cardId={selected.card_id} role={role} feedback={selected.feedback} />
+                <CardFeedbackForm cardId={selected.card_id} role={role} feedback={selected.feedback} />
               </article>
             )}
           </div>

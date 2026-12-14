@@ -48,7 +48,7 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
 
   useEffect(() => {
     let active = true;
-    const saved = initial?.agent_version === "5" && initial.status === "succeeded" ? initial : undefined;
+    const saved = initial?.agent_version === "6" && initial.status === "succeeded" ? initial : undefined;
     setAnalysis(saved); setMessages([]); setOpenedRun(null); setError("");
     void fetchAgentRuns(cardId).then((value) => { if (active) setRuns(value.items); }).catch(() => { if (active) setRuns([]); });
     if (!saved) {
@@ -112,7 +112,7 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
       {messages.map((item, index) => <div className={`agent-chat-message ${item.role}`} key={index}><strong>{item.role === "user" ? "Вопрос" : "Ответ"}</strong><p>{item.content}</p>{item.result && <details><summary>Как получен ответ</summary><TraceView result={item.result} /></details>}</div>)}
       {chatLoading && <Skeleton />}
       <label className="visually-hidden" htmlFor={`agent-question-${cardId}`}>Вопрос агенту</label>
-      <textarea id={`agent-question-${cardId}`} value={question} onChange={(event) => setQuestion(event.currentTarget.value)} maxLength={2000} placeholder="Например: что известно о лесоповале у этой компании?" />
+      <textarea id={`agent-question-${cardId}`} value={question} onChange={(event) => setQuestion(event.currentTarget.value)} maxLength={2000} placeholder="Например: какие банковские и небанковские продукты уже есть у компании и что уточнить?" />
       <button type="button" className="button button-primary" disabled={chatLoading || question.trim().length < 2} onClick={() => void ask()}>Спросить</button>
     </div>
     {runs.length > 0 && <details className="agent-history"><summary>История ответов и вызовов ({runs.length})</summary>

@@ -44,19 +44,21 @@ def parse_upload(
     max_expanded_bytes: int = 50 * 1024 * 1024,
     max_zip_entries: int = 2_000,
 ) -> ParsedUpload:
-    """Parse UTF-8 CSV or a bounded XLSX workbook without evaluating formulas."""
+    """Parse UTF-8 CSV/TSV or a bounded XLSX workbook without evaluating formulas."""
     suffix = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
-    if suffix not in {"csv", "xlsx"}:
-        raise UploadParseError("UNSUPPORTED_FILE_TYPE", "Only UTF-8 CSV and XLSX files are supported")
+    if suffix not in {"csv", "tsv", "xlsx"}:
+        raise UploadParseError("UNSUPPORTED_FILE_TYPE", "Only UTF-8 CSV, TSV and XLSX files are supported")
     if not content:
         raise UploadParseError("EMPTY_FILE", "The uploaded file is empty")
     if len(content) > max_upload_bytes:
         raise UploadParseError("UPLOAD_TOO_LARGE", "File exceeds the configured size limit")
 
-    if suffix == "csv":
+    if suffix in {"csv", "tsv"}:
         if content.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0")) or b"\x00" in content:
-            raise UploadParseError("CSV_SIGNATURE_INVALID", "File contents do not match the CSV extension")
-        columns, rows, row_numbers, delimiter, parser_issues = _parse_csv(content, max_upload_rows)
+            raise UploadParseError("CSV_SIGNATURE_INVALID", "File contents do not match the delimited text extension")
+        columns, rows, row_numbers, delimiter, parser_issues = _parse_csv(
+            content, max_upload_rows, forced_delimiter="\t" if suffix == "tsv" else None,
+        )
     else:
         columns, rows, row_numbers, parser_issues = _parse_xlsx(
             content,
@@ -78,19 +80,22 @@ def parse_upload(
 
 
 def _parse_csv(
-    content: bytes, max_upload_rows: int
+    content: bytes, max_upload_rows: int, *, forced_delimiter: str | None = None,
 ) -> tuple[list[str], list[dict[str, str | None]], list[int], str, list[dict[str, object]]]:
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise UploadParseError("CSV_ENCODING_INVALID", "CSV must be encoded as UTF-8") from exc
+        raise UploadParseError("CSV_ENCODING_INVALID", "CSV/TSV must be encoded as UTF-8") from exc
     sample = text[:8192]
-    try:
-        delimiter = csv.Sniffer().sniff(sample, delimiters=",;").delimiter
-    except csv.Error:
-        comma_count = sample.splitlines()[0].count(",") if sample.splitlines() else 0
-        semicolon_count = sample.splitlines()[0].count(";") if sample.splitlines() else 0
-        delimiter = ";" if semicolon_count > comma_count else ","
+    if forced_delimiter is not None:
+        delimiter = forced_delimiter
+    else:
+        try:
+            delimiter = csv.Sniffer().sniff(sample, delimiters=",;").delimiter
+        except csv.Error:
+            comma_count = sample.splitlines()[0].count(",") if sample.splitlines() else 0
+            semicolon_count = sample.splitlines()[0].count(";") if sample.splitlines() else 0
+            delimiter = ";" if semicolon_count > comma_count else ","
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
     try:
         raw_header = next(reader)

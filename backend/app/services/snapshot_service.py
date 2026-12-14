@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from app.persistence.models import (
     SystemEvent,
 )
 from app.services.event_service import record_event
-from app.services.product_catalog import ensure_product_catalog, resolve_catalog_product
+from app.services.product_catalog import ensure_product_catalog, load_product_catalog, resolve_catalog_product
 from app.services.import_preview_service import (
     ImportPreviewExpired,
     ImportPreviewNotFound,
@@ -186,6 +187,7 @@ def confirm_import_snapshot(
         rows=snapshot_data.get("rows", []),
         row_numbers=snapshot_data.get("row_numbers", []),
         field_sources=snapshot_data.get("field_sources"),
+        column_mapping=column_mapping,
         products=products,
         snapshot_date=snapshot_date,
     )
@@ -464,7 +466,7 @@ def create_snapshot_revision(
                     link_status="verified",
                     link_basis="confirmed synthetic correction",
                     excerpt_sha256=hashlib.sha256(excerpt.encode("utf-8")).hexdigest(),
-                    metadata_json={},
+                    metadata_json={"fact_value": excerpt},
                 )
             )
     child.change_set_json["changed_entities"] = _changed_entities(normalized_changes)
@@ -521,6 +523,7 @@ def _create_profiles_from_rows(
     products: dict[str, Product],
     snapshot_date: date,
     field_sources: list[dict[str, Any]] | None = None,
+    column_mapping: dict[str, str] | None = None,
 ) -> int:
     for index, row in enumerate(rows):
         source_client_id = row["source_client_id"]
@@ -534,6 +537,20 @@ def _create_profiles_from_rows(
             raise SnapshotOperationError("CLIENT_INN_MISMATCH", "Client INN cannot change across snapshots", 422)
         elif inn and not client.inn:
             client.inn = inn
+        attributes: dict[str, Any] = {
+            key: value
+            for key, value in {
+                "is_active": _optional_bool(row.get("is_active")),
+                "holding_flag": _optional_bool(row.get("holding_flag")),
+            }.items()
+            if value is not None
+        }
+        context_tokens = _parse_bank_product_context(row.get("bank_product_context"))
+        for token in _bank_context_from_note(row.get("note")):
+            if token not in context_tokens:
+                context_tokens.append(token)
+        if context_tokens:
+            attributes["bank_product_context"] = context_tokens
         profile = ClientSnapshotProfile(
             snapshot_id=snapshot.snapshot_id,
             client_id=client.client_id,
@@ -543,14 +560,7 @@ def _create_profiles_from_rows(
             city=row.get("city"),
             activity_type=row.get("activity_type"),
             employee_count=_optional_int(row.get("employee_count")),
-            attributes_json={
-                key: value
-                for key, value in {
-                    "is_active": _optional_bool(row.get("is_active")),
-                    "holding_flag": _optional_bool(row.get("holding_flag")),
-                }.items()
-                if value is not None
-            },
+            attributes_json=attributes,
         )
         session.add(profile)
         session.flush()
@@ -633,7 +643,6 @@ def _create_profiles_from_rows(
                 )
             )
             persisted_product_codes.add(product.code)
-        note = row.get("note")
         for field, excerpt in row_sources.items():
             session.add(
                 EvidenceItem(
@@ -651,24 +660,85 @@ def _create_profiles_from_rows(
                     metadata_json={**excerpt, "value": row[field]},
                 )
             )
-        if note and "note" not in row_sources:
+        evidence_fields = (
+            "client_name", "inn", "region", "segment", "city", "activity_type", "employee_count",
+            "dms_state", "ns_state", "dms_connected_at", "dms_disconnected_at",
+            "ns_connected_at", "ns_disconnected_at", "bank_product_context", "note",
+        )
+        for field in evidence_fields:
+            if field in row_sources:
+                continue
+            raw_value = row.get(field)
+            if raw_value is None or raw_value == "":
+                continue
+            value: Any = _optional_int(raw_value) if field == "employee_count" else str(raw_value)
+            header = (column_mapping or {}).get(field, field)
+            quote = str(raw_value) if field == "note" else f"{header}: {raw_value}"
             session.add(
                 EvidenceItem(
                     profile_id=profile.profile_id,
                     source_observation_id=observation.observation_id,
                     data_mode=source.data_mode,
-                    evidence_kind="note",
-                    exact_excerpt=str(note),
-                    locator=f"{row_locator}:note",
+                    evidence_kind=field,
+                    exact_excerpt=quote,
+                    locator=f"{row_locator}:{field}",
                     as_of_date=snapshot_date,
-                    observed_at=datetime.now(UTC),
+                    observed_at=observation.observed_at,
                     link_status="verified",
                     link_basis="confirmed synthetic row mapping",
-                    excerpt_sha256=hashlib.sha256(str(note).encode("utf-8")).hexdigest(),
-                    metadata_json={},
+                    excerpt_sha256=hashlib.sha256(quote.encode("utf-8")).hexdigest(),
+                    metadata_json={"fact_value": value},
                 )
             )
     return len(rows)
+
+
+def _parse_bank_product_context(value: Any) -> list[str]:
+    if not value:
+        return []
+    text = " ".join(str(value).casefold().replace("ё", "е").split())
+    tokens: list[str] = []
+    for item in load_product_catalog():
+        if item.get("kind") != "bank":
+            continue
+        labels = (item.get("name", ""), item.get("source_label", ""), *item.get("aliases", []))
+        matched = False
+        for label in labels:
+            key = " ".join(str(label).casefold().replace("ё", "е").split())
+            if key and re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", text):
+                matched = True
+                break
+        if matched:
+            if item["code"] not in tokens:
+                tokens.append(item["code"])
+            if item["code"] == "BANK-CONTEXT-SETTLEMENT" and "synthetic-settlement-account" not in tokens:
+                tokens.append("synthetic-settlement-account")
+    return tokens
+
+
+def _bank_context_from_note(value: Any) -> list[str]:
+    if not value:
+        return []
+    text = " ".join(str(value).casefold().replace("ё", "е").split())
+    patterns = {
+        "BANK-PAYROLL": r"(?<!\w)(?:зп|зарплатн\w*\s+проект\w*)(?!\w)",
+        "BANK-LEASING": r"(?<!\w)лизинг\w*(?!\w)",
+        "BANK-CONTEXT-SETTLEMENT": r"(?<!\w)(?:расч[её]тн\w*\s+сч[её]т\w*|рко|р/с)(?!\w)",
+    }
+    in_progress = re.compile(r"перевод\w*|планир\w*|открыва\w*|заключа\w*|намерен\w*|хотят|будет")
+    needs_psb = {"BANK-PAYROLL", "BANK-LEASING"}
+    tokens: list[str] = []
+    for code, pattern in patterns.items():
+        for match in re.finditer(pattern, text):
+            window = text[max(0, match.start() - 45):match.end() + 45]
+            if in_progress.search(window):
+                continue
+            if code in needs_psb and not re.search(r"(?<!\w)псб(?!\w)", window):
+                continue
+            if code not in tokens:
+                tokens.append(code)
+            break
+    return tokens
 
 
 def _ensure_nbs_products(session: Session) -> dict[str, Product]:

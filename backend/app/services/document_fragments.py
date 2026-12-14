@@ -12,7 +12,10 @@ from app.services.import_parser import UploadParseError, _cell_value, validate_o
 
 _WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _W = f"{{{_WORD_NS}}}"
-_ID_LABELS = {"id", "id клиента", "код клиента", "идентификатор", "идентификатор клиента", "клиент"}
+_ID_LABELS = {
+    "id", "id клиента", "код клиента", "идентификатор", "идентификатор клиента",
+    "клиент", "source client id", "client id",
+}
 
 
 @dataclass(frozen=True)
@@ -112,7 +115,7 @@ def _read_workbook(content: bytes, add, max_rows: int) -> bool:
                 row_scope = f"{table}/строка:{number}"
                 vertical = (
                     len(values) == 2 and isinstance(values[0].value, str)
-                    and " ".join(values[0].value.casefold().split()) in _ID_LABELS
+                    and " ".join(values[0].value.casefold().replace("_", " ").split()) in _ID_LABELS
                     and client_ids(str(values[1].value))
                 )
                 if vertical:
@@ -175,15 +178,28 @@ def _read_word(content: bytes, add, max_rows: int) -> None:
         elif element.tag == f"{_W}tbl":
             table_number += 1
             table = f"таблица:{table_number}"
+            table_rows: list[tuple[int, list[tuple[int, str]]]] = []
+            vertical_ids: set[str] = set()
             for row, tr in enumerate(element.findall(f"{_W}tr"), start=1):
                 count += 1
                 if count > max_rows:
                     raise UploadParseError("ROW_LIMIT_EXCEEDED", "В DOCX слишком много абзацев или строк")
                 leading = tr.find(f"{_W}trPr/{_W}gridBefore")
                 col = 1 if leading is None else 1 + int(leading.get(f"{_W}val", "0"))
+                cells: list[tuple[int, str]] = []
                 for cell in tr.findall(f"{_W}tc"):
                     text = "\n".join(_word_text(p) for p in cell.findall(f"{_W}p"))
-                    locator = f"{table}/строка:{row}"
-                    add(Fragment(f"{locator}/ячейка:{col}", text, locator, table, row, col))
+                    cells.append((col, text))
                     span = cell.find(f"{_W}tcPr/{_W}gridSpan")
                     col += 1 if span is None else max(1, int(span.get(f"{_W}val", "1")))
+                table_rows.append((row, cells))
+                if len(cells) == 2:
+                    label = " ".join(cells[0][1].casefold().replace("_", " ").split())
+                    if label in _ID_LABELS:
+                        vertical_ids.update(client_ids(cells[1][1]))
+            card_scope = f"{table}/карточка:{next(iter(vertical_ids))}" if len(vertical_ids) == 1 else None
+            for row, cells in table_rows:
+                locator = f"{table}/строка:{row}"
+                scope = card_scope or locator
+                for col, text in cells:
+                    add(Fragment(f"{locator}/ячейка:{col}", text, scope, table, row, col))

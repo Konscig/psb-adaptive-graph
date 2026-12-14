@@ -268,6 +268,43 @@ def test_docx_table_keeps_disconnection_and_date_semantics(api_client, monkeypat
     assert "DISCONNECTION_DATE_REQUIRED" in {issue["code"] for issue in blocked["issues"]}
 
 
+def test_docx_vertical_card_links_all_parameter_rows_to_its_client(api_client, monkeypatch):
+    content = _docx("Заметки по итогам визита.", table=[
+        ["Параметр", "Значение"],
+        ["ID клиента", "DEMO-ABC"],
+        ["Клиент", "ООО «Вымысел»"],
+        ["Численность", "225"],
+        ["ДМС", "absent"],
+        ["НС", "absent"],
+        ["Банковский контекст", "Зарплатный проект ПСБ, расчётный счёт"],
+    ])
+    _approve(monkeypatch, content)
+    fields = [
+        _candidate("source_client_id", "DEMO-ABC", "таблица:1/строка:2/ячейка:2",
+                   label_locator="таблица:1/строка:2/ячейка:1"),
+        _candidate("client_name", "ООО «Вымысел»", "таблица:1/строка:3/ячейка:2",
+                   label_locator="таблица:1/строка:3/ячейка:1"),
+        _candidate("employee_count", "225", "таблица:1/строка:4/ячейка:2",
+                   label_locator="таблица:1/строка:4/ячейка:1"),
+        _candidate("dms_state", "absent", "таблица:1/строка:5/ячейка:2",
+                   "absent", label_locator="таблица:1/строка:5/ячейка:1"),
+        _candidate("ns_state", "absent", "таблица:1/строка:6/ячейка:2",
+                   "absent", label_locator="таблица:1/строка:6/ячейка:1"),
+        _candidate("bank_product_context", "Зарплатный проект ПСБ, расчётный счёт",
+                   "таблица:1/строка:7/ячейка:2", label_locator="таблица:1/строка:7/ячейка:1"),
+    ]
+    monkeypatch.setattr(document_import, "request_document_fields", lambda _: (_response(fields), {}))
+    preview = _preview(api_client, "visit.docx", content).json()
+    assert preview["can_confirm"], preview["issues"]
+    assert preview["rows"][0]["source_client_id"] == "DEMO-ABC"
+    assert preview["rows"][0]["client_name"] == "ООО «Вымысел»"
+    assert preview["rows"][0]["employee_count"] == "225"
+    assert preview["rows"][0]["dms_state"] == "absent"
+    assert preview["rows"][0]["ns_state"] == "absent"
+    assert preview["rows"][0]["bank_product_context"] == "Зарплатный проект ПСБ, расчётный счёт"
+    assert _confirm(api_client, preview).status_code == 201
+
+
 def test_document_verifies_safe_provider_output_variants(api_client, monkeypatch):
     content = _docx("Клиент DEMO-ABC, Вымысел.", "Численность 52.", "Дата среза 30 сентября 2025 года.")
     _approve(monkeypatch, content)

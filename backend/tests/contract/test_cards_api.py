@@ -70,7 +70,8 @@ def test_card_run_skips_confirmed_dms_and_returns_non_personalized_statuses(api_
 
     assert response.status_code == 201
     body = response.json()
-    assert body["skipped_present"] == 6
+    assert body["skipped_present"] == 0
+    assert body["card_count"] == 12
     assert {card["card_status"] for card in body["cards"]} == {"consider", "caution", "insufficient_data"}
-    assert all(card["product_state"] != "present" for card in body["cards"])
+    assert {card["product_state"] for card in body["cards"]} >= {"absent", "present", "unknown", "disconnected"}
     assert "purchase_likelihood" not in str(body).lower()
