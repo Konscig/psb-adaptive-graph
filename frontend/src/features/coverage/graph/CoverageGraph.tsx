@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { CoverageGraphResponse, CoverageNode, ProductState, ProductStateSummary } from "../../../api/coverage";
 
 const STATE: Record<ProductState, { title: string; short: string; className: string }> = {
@@ -124,6 +124,13 @@ function clientNodeSize(expanded: boolean): [number, number] {
   return expanded ? [430, 444] : [380, 186];
 }
 
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 2;
+
+function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
+}
+
 export function CoverageGraph({
   graph,
   highlightedClientId,
@@ -141,6 +148,11 @@ export function CoverageGraph({
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [expandedClient, setExpandedClient] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
+  const [panning, setPanning] = useState(false);
+  const dragState = useRef<{ pointerId: number; x: number; y: number; scrollLeft: number; scrollTop: number; moved: boolean } | null>(null);
+  const draggedRef = useRef(false);
   const filters = useMemo(() => filterNodes(graph, searchQuery), [graph, searchQuery]);
   const layout = useMemo(() => graphLayout(graph, filters, expandedClient), [graph, filters, expandedClient]);
   const clients = graph.nodes.filter((node) => node.type === "client");
@@ -154,8 +166,100 @@ export function CoverageGraph({
     || edge.target === expandedClient
   ))];
 
+  const applyZoom = useCallback((nextZoom: number, anchor?: { clientX: number; clientY: number }) => {
+    const viewport = viewportRef.current;
+    const previous = zoomRef.current;
+    const target = clampZoom(nextZoom);
+    if (target === previous) return;
+    zoomRef.current = target;
+    setZoom(target);
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    const offsetX = anchor ? anchor.clientX - rect.left : viewport.clientWidth / 2;
+    const offsetY = anchor ? anchor.clientY - rect.top : viewport.clientHeight / 2;
+    const contentX = viewport.scrollLeft + offsetX;
+    const contentY = viewport.scrollTop + offsetY;
+    const ratio = target / previous;
+    const adjust = () => {
+      viewport.scrollLeft = contentX * ratio - offsetX;
+      viewport.scrollTop = contentY * ratio - offsetY;
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(adjust);
+    else adjust();
+  }, []);
+
+  const fitWidth = useCallback(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || viewport.clientWidth <= 0) return;
+    const target = clampZoom((viewport.clientWidth - 2) / layout.width);
+    applyZoom(target, undefined);
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => { viewport.scrollLeft = 0; });
+    } else {
+      viewport.scrollLeft = 0;
+    }
+  }, [applyZoom, layout.width]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    function handleWheel(event: WheelEvent) {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      applyZoom(zoomRef.current * (event.deltaY < 0 ? 1.1 : 1 / 1.1), { clientX: event.clientX, clientY: event.clientY });
+    }
+    viewport.addEventListener("wheel", handleWheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", handleWheel);
+  }, [applyZoom, products.length, clients.length]);
+
   function toggleClient(client: CoverageNode) {
     setExpandedClient((current) => current === client.id ? null : client.id);
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const target = event.target as Element;
+    if (target.closest("button, a, input, select, textarea")) return;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    draggedRef.current = false;
+    dragState.current = {
+      pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+      scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop, moved: false,
+    };
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragState.current;
+    const viewport = viewportRef.current;
+    if (!drag || !viewport || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) > 4) {
+      drag.moved = true;
+      draggedRef.current = true;
+      setPanning(true);
+      viewport.setPointerCapture?.(event.pointerId);
+    }
+    if (!drag.moved) return;
+    viewport.scrollLeft = drag.scrollLeft - dx;
+    viewport.scrollTop = drag.scrollTop - dy;
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragState.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragState.current = null;
+    setPanning(false);
+    const viewport = viewportRef.current;
+    if (viewport?.hasPointerCapture?.(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+  }
+
+  function handleClickCapture(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!draggedRef.current) return;
+    draggedRef.current = false;
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   return (
@@ -173,19 +277,37 @@ export function CoverageGraph({
           </div>
         </div>
         <div className="graph-viewport-controls" aria-label="Управление масштабом графа">
+          <div className="graph-zoom-controls" role="group" aria-label="Масштаб графа">
+            <button type="button" onClick={() => applyZoom(zoom - 0.1)} aria-label="Уменьшить масштаб" title="Уменьшить масштаб">−</button>
+            <span className="graph-zoom-value" aria-live="polite">{Math.round(zoom * 100)}%</span>
+            <button type="button" onClick={() => applyZoom(zoom + 0.1)} aria-label="Увеличить масштаб" title="Увеличить масштаб">+</button>
+            <button type="button" onClick={() => applyZoom(1)}>100%</button>
+            <button type="button" onClick={fitWidth}>По ширине</button>
+          </div>
           <button type="button" onClick={() => { viewportRef.current?.scrollTo({ top: 0, left: 0, behavior: "smooth" }); }}>К началу графа</button>
-          <small>Компании с подключёнными продуктами — выше · карточка открывается по кнопке внутри узла</small>
+          <small>Колесо — прокрутка · Ctrl/⌘ + колесо — масштаб · перетаскивание мышью — сдвиг графа</small>
         </div>
       </div>
       {graph.aggregated && <p className="notice notice-warning">В выборке много компаний, поэтому показаны карточки продуктов и точные сводные числа. Уточните фильтры, чтобы открыть отдельные компании.</p>}
       {products.length === 0 && clients.length === 0 ? (
         <p className="empty-state">По текущим фильтрам компании и продукты не найдены.</p>
       ) : (
-        <div ref={viewportRef} className="coverage-g6-viewport" style={{ height: compact ? 350 : 680 }} aria-label="Прокручиваемая область графа">
+        <div
+          ref={viewportRef}
+          className={`coverage-g6-viewport${panning ? " is-panning" : ""}`}
+          style={{ height: compact ? 350 : 680 }}
+          aria-label="Прокручиваемая область графа"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onClickCapture={handleClickCapture}
+        >
           {clients.length === 0 && searchQuery?.trim() && (
             <p className="graph-search-empty">По запросу «{searchQuery.trim()}» компании не найдены. Измените поиск или сбросьте фильтры.</p>
           )}
-          <div className="coverage-g6-canvas" style={{ width: layout.width, height: layout.height }} aria-label="Граф выбранных продуктов и компаний">
+          <div className="coverage-g6-zoom-shell" style={{ width: layout.width * zoom, height: layout.height * zoom }}>
+          <div className="coverage-g6-canvas" style={{ width: layout.width, height: layout.height, transform: `scale(${zoom})`, transformOrigin: "top left" }} aria-label="Граф выбранных продуктов и компаний">
             <svg className="coverage-graph-links" width={layout.width} height={layout.height} aria-hidden="true">
               {visibleEdges.map((edge, index) => {
                 const start = layout.positions.get(edge.target);
@@ -295,6 +417,7 @@ export function CoverageGraph({
             {clients.length === 0 && products.length > 0 && !searchQuery?.trim() && (
               <p className="graph-search-empty">В выбранной выборке нет компаний.</p>
             )}
+          </div>
           </div>
         </div>
       )}

@@ -53,3 +53,16 @@ it("shows active filter and search nodes, and opens a company card from a node",
   fireEvent.click(screen.getByRole("button", { name: "Открыть карточку компании →" }));
   expect(onOpenCompany).toHaveBeenCalledWith("DEMO-002");
 });
+
+it("changes graph scale from the zoom toolbar", () => {
+  const { container } = render(<CoverageGraph graph={graph} highlightedClientId={null} />);
+  const value = () => container.querySelector(".graph-zoom-value")?.textContent;
+  expect(value()).toBe("100%");
+  fireEvent.click(screen.getByRole("button", { name: "Увеличить масштаб" }));
+  expect(value()).toBe("110%");
+  fireEvent.click(screen.getByRole("button", { name: "Уменьшить масштаб" }));
+  fireEvent.click(screen.getByRole("button", { name: "Уменьшить масштаб" }));
+  expect(value()).toBe("90%");
+  fireEvent.click(screen.getByRole("button", { name: "100%", exact: true }));
+  expect(value()).toBe("100%");
+});

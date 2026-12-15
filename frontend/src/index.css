@@ -3305,3 +3305,13 @@ h1 {
 @media (max-width: 900px) {
   .delta-upload-form, .delta-columns { grid-template-columns: 1fr; }
 }
+
+/* Graph zoom and drag-to-pan controls */
+.coverage-g6-viewport { cursor: grab; user-select: none; touch-action: none; }
+.coverage-g6-viewport.is-panning { cursor: grabbing; }
+.coverage-g6-viewport.is-panning .coverage-positioned-node { cursor: grabbing; }
+.coverage-g6-zoom-shell { position: relative; }
+.graph-viewport-controls { flex-wrap: wrap; justify-content: flex-end; }
+.graph-zoom-controls { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 1px solid #dfe7ef; border-radius: 8px; background: #f8fafc; }
+.graph-zoom-controls button { min-width: 26px; padding: 3px 7px; min-height: 25px; }
+.graph-zoom-value { min-width: 42px; color: #3f5873; font-size: 10px; font-weight: 800; text-align: center; }
