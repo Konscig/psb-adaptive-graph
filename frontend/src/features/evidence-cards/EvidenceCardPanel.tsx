@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { analyzeCard, createCardRun, fetchCard, type AgentAnswer, type CardRun, type EvidenceCard, type ProductState } from "../../api/cards";
+import type { Snapshot } from "../../api/imports";
 import type { DemoRole } from "../coverage/DemoRoleSwitcher";
 import { CardFeedbackForm } from "./CardFeedbackForm";
 import { CompanyAgentPanel } from "./CompanyAgentPanel";
+import { CompanyEditModal } from "./CompanyEditModal";
 import { recordInteraction } from "../journal/interactionEvents";
 
 const STATE_LABELS: Record<ProductState, { label: string; tone: string }> = {
@@ -89,11 +91,13 @@ export function EvidenceCardPanel({
   filters,
   role,
   focusClientId = null,
+  onCompanyUpdated,
 }: {
   snapshotId: string;
   filters: Record<string, unknown>;
   role: DemoRole;
   focusClientId?: string | null;
+  onCompanyUpdated?: (snapshot: Snapshot, sourceClientId: string) => void;
 }) {
   const [run, setRun] = useState<CardRun | null>(null);
   const [selected, setSelected] = useState<EvidenceCard | null>(null);
@@ -106,6 +110,7 @@ export function EvidenceCardPanel({
   const [generationCurrentId, setGenerationCurrentId] = useState<string | null>(null);
   const [generationProgress, setGenerationProgress] = useState({ done: 0, total: 0 });
   const [generationNotice, setGenerationNotice] = useState("");
+  const [editOpen, setEditOpen] = useState(false);
   const requestSeq = useRef(0);
   const generationSeq = useRef(0);
   const listRef = useRef<HTMLElement | null>(null);
@@ -127,6 +132,7 @@ export function EvidenceCardPanel({
     setGenerationCurrentId(null);
     setGenerationProgress({ done: 0, total: 0 });
     setGenerationNotice("");
+    setEditOpen(false);
     if (!snapshotId) {
       setLoading(false);
       return undefined;
@@ -390,7 +396,14 @@ export function EvidenceCardPanel({
               <article key={selected.card_id} className="evidence-card-detail redesigned-card-detail" aria-labelledby="evidence-card-name">
                 <div className="section-heading">
                   <div><p className="eyebrow">{selected.source_client_id} · синтетический профиль</p><h3 id="evidence-card-name">{selected.display_name}</h3></div>
-                  <span className="card-source-version">Срез {selected.card_payload.snapshot_date} · v{selected.card_payload.snapshot_version}</span>
+                  <div className="card-detail-tools">
+                    <span className="card-source-version">Срез {selected.card_payload.snapshot_date} · v{selected.card_payload.snapshot_version}</span>
+                    {role === "administrator" && (
+                      <button type="button" className="button button-secondary card-edit-button" onClick={() => setEditOpen(true)}>
+                        Изменить данные
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <dl className="card-facts-grid">{profileItems.map((item) => <div key={item.label}><dt>{item.label}</dt><dd>{display(item.value)}</dd></div>)}</dl>
                 {profileItems.length === 0 && <p className="field-hint">Характеристики профиля в этом срезе не указаны.</p>}
@@ -429,6 +442,17 @@ export function EvidenceCardPanel({
             )}
           </div>
         </>
+      )}
+      {selected && editOpen && (
+        <CompanyEditModal
+          card={selected}
+          snapshotId={snapshotId}
+          onClose={() => setEditOpen(false)}
+          onSaved={(created, sourceClientId) => {
+            setEditOpen(false);
+            onCompanyUpdated?.(created, sourceClientId);
+          }}
+        />
       )}
     </section>
   );

@@ -15,6 +15,7 @@ from app.schemas.imports import (
     SnapshotDeltaConfirmRequest,
     SnapshotDeltaPreviewRequest,
     SnapshotRevisionRequest,
+    SnapshotRollbackRequest,
 )
 from app.services.event_service import record_event
 from app.services.import_preview_service import ImportPreviewExpired, ImportPreviewNotFound
@@ -30,6 +31,7 @@ from app.services.snapshot_service import (
 )
 from app.services.product_catalog import serialize_product
 from app.services.delta_service import confirm_snapshot_delta, preview_snapshot_delta
+from app.services.history_service import build_snapshot_history, rollback_snapshot
 
 router = APIRouter(prefix="/api/v1/snapshots", tags=["snapshots"])
 
@@ -126,6 +128,11 @@ def list_snapshots(
         .limit(limit)
     )
     return {"items": [serialize_snapshot(snapshot) for snapshot in snapshots], "page": page, "limit": limit, "total": total}
+
+
+@router.get("/history")
+def snapshots_history(session: Session = Depends(get_session)):
+    return build_snapshot_history(session)
 
 
 @router.get("/{snapshot_id}")
@@ -230,6 +237,8 @@ def revise_snapshot(
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=200),
     session: Session = Depends(get_session),
 ):
+    if payload.demo_role != "administrator":
+        raise HTTPException(status_code=403, detail={"code": "ADMIN_REQUIRED", "message": "Изменение данных доступно только администратору"})
     event_type = "snapshots.revision"
     changes = [item.model_dump(mode="json") for item in payload.changes]
     request_data = {
@@ -237,6 +246,7 @@ def revise_snapshot(
         "expected_source_version": payload.expected_source_version,
         "changes": changes,
         "demo_role": payload.demo_role,
+        "origin": payload.origin,
     }
     request_hash = request_fingerprint(request_data)
     key_hash = idempotency_key_fingerprint(idempotency_key)
@@ -269,6 +279,7 @@ def revise_snapshot(
             idempotency_key=idempotency_key,
             operation_id=operation_id,
             started_event_id=started.event_id,
+            origin=payload.origin,
         )
     except SnapshotOperationError as exc:
         session.rollback()
@@ -383,6 +394,70 @@ def confirm_delta(
         )
         session.commit()
         raise HTTPException(status_code=status_code, detail={"code": code, "message": str(exc)}) from exc
+
+
+@router.post("/{snapshot_id}/rollback", status_code=201)
+def rollback_snapshot_route(
+    snapshot_id: UUID,
+    payload: SnapshotRollbackRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=200),
+    session: Session = Depends(get_session),
+):
+    if payload.demo_role != "administrator":
+        raise HTTPException(status_code=403, detail={"code": "ADMIN_REQUIRED", "message": "Откат версии доступен только администратору"})
+    event_type = "snapshots.rollback"
+    request_data = {
+        "target_snapshot_id": str(snapshot_id),
+        "expected_head_version": payload.expected_head_version,
+        "demo_role": payload.demo_role,
+    }
+    request_hash = request_fingerprint(request_data)
+    key_hash = idempotency_key_fingerprint(idempotency_key)
+    try:
+        previous = lookup_idempotent_event(session, event_type=event_type, key_hash=key_hash, request_hash=request_hash)
+        if previous is not None:
+            return snapshot_from_idempotent_event(session, previous, child=True)
+    except SnapshotOperationError as exc:
+        _raise_operation_error(exc)
+    operation_id = uuid4()
+    started = record_event(
+        session,
+        operation_id=operation_id,
+        event_type=event_type,
+        phase="started",
+        demo_role=payload.demo_role,
+        snapshot_ids=[snapshot_id],
+        parameters={"data_mode": "synthetic", "idempotency_key_hash": key_hash, "request_hash": request_hash},
+    )
+    session.commit()
+    start_time = time.monotonic()
+    try:
+        return rollback_snapshot(
+            session,
+            target_snapshot_id=snapshot_id,
+            expected_head_version=payload.expected_head_version,
+            demo_role=payload.demo_role,
+            idempotency_key=idempotency_key,
+            operation_id=operation_id,
+            started_event_id=started.event_id,
+        )
+    except SnapshotOperationError as exc:
+        session.rollback()
+        record_event(
+            session,
+            operation_id=operation_id,
+            previous_event_id=started.event_id,
+            event_type=event_type,
+            phase="failed",
+            demo_role=payload.demo_role,
+            snapshot_ids=[snapshot_id],
+            outcome_code=exc.code,
+            duration_ms=int((time.monotonic() - start_time) * 1000),
+            message_code=exc.code,
+            parameters={"data_mode": "synthetic", "idempotency_key_hash": key_hash, "request_hash": request_hash},
+        )
+        session.commit()
+        _raise_operation_error(exc)
 
 
 def _raise_operation_error(exc: SnapshotOperationError) -> None:

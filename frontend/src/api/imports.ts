@@ -106,6 +106,7 @@ export async function createSnapshotRevision(input: {
   snapshotId: string;
   expectedSourceVersion: number;
   changes: RevisionChange[];
+  origin?: "manual" | "card_edit";
 }) {
   return request<Snapshot>(`/api/v1/snapshots/${input.snapshotId}/revisions`, {
     method: "POST",
@@ -116,6 +117,77 @@ export async function createSnapshotRevision(input: {
     body: JSON.stringify({
       expected_source_version: input.expectedSourceVersion,
       changes: input.changes,
+      demo_role: "administrator",
+      origin: input.origin ?? "manual",
+    }),
+  });
+}
+
+export type SnapshotHistoryChange = {
+  source_client_id: string;
+  client_name: string;
+  field: string;
+  label: string;
+  old_value: string | null;
+  new_value: string | null;
+};
+
+export type SnapshotHistoryDeleted = {
+  source_client_id: string;
+  client_name: string;
+  field: string;
+  label: string;
+  old_value: string;
+};
+
+export type SnapshotHistoryNode = {
+  snapshot_id: string;
+  transaction_id: string;
+  snapshot_date: string;
+  version: number;
+  parent_snapshot_id: string | null;
+  parent_version: number | null;
+  source_kind: string;
+  transaction_type: string;
+  transaction_label: string;
+  source_filename: string | null;
+  confirmed_by_demo_role: string | null;
+  confirmed_at: string | null;
+  is_head: boolean;
+  is_root: boolean;
+  profile_count: number;
+  stats: {
+    loaded_clients: number;
+    changed_fields: number;
+    deleted_fields: number;
+    profiles: number;
+  };
+  diff: {
+    loaded: Array<{ source_client_id: string; client_name: string; fields: string[] }>;
+    loaded_field_counts: Array<{ label: string; count: number }>;
+    changed: SnapshotHistoryChange[];
+    deleted: SnapshotHistoryDeleted[];
+  };
+  rollback_target_snapshot_id: string | null;
+  rollback_target_version: number | null;
+};
+
+export function fetchSnapshotHistory() {
+  return request<{ items: SnapshotHistoryNode[]; total: number }>("/api/v1/snapshots/history");
+}
+
+export function rollbackSnapshot(
+  input: { targetSnapshotId: string; expectedHeadVersion: number },
+  idempotencyKey: string = crypto.randomUUID(),
+) {
+  return request<Snapshot>(`/api/v1/snapshots/${input.targetSnapshotId}/rollback`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+    },
+    body: JSON.stringify({
+      expected_head_version: input.expectedHeadVersion,
       demo_role: "administrator",
     }),
   });

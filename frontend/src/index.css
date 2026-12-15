@@ -3402,3 +3402,93 @@ h1 {
 .evidence-card-choice .card-choice-heading { width: 100%; min-width: 0; }
 .evidence-card-choice .card-choice-heading strong { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .workspace-content--cards .evidence-card-list { overflow-x: hidden; }
+
+/* Git-flow version history */
+.version-history-card { display: grid; gap: 14px; }
+.history-role-note { margin: 0; padding: 9px 12px; border: 1px solid #dfe8f1; border-radius: 9px; background: #f7fafc; color: #4d637a; font-size: 11px; line-height: 1.45; }
+.history-role-note.is-admin { border-color: #b9d4c6; background: #f2faf6; color: #2d6a50; }
+.git-date-group { display: grid; gap: 10px; padding: 14px; border: 1px solid #e0e8f0; border-radius: 12px; background: #fbfdff; }
+.git-date-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid #e5edf4; padding-bottom: 8px; }
+.git-date-head h3 { margin: 2px 0 0; color: #213f5d; font-size: 18px; }
+.git-date-meta { display: flex; gap: 12px; flex-wrap: wrap; color: #6f8398; font-size: 11px; }
+.git-tree, .git-tree-children { list-style: none; margin: 0; padding: 0; }
+.git-tree > .git-branch + .git-branch { margin-top: 10px; padding-top: 14px; border-top: 1px dashed #dce6f0; }
+.git-branch { position: relative; }
+.git-tree-children { margin-left: 24px; padding-left: 26px; border-left: 2px solid #d5e1ed; }
+.git-tree-children > .git-branch { margin-top: 10px; }
+.git-tree-children > .git-branch::before { content: ""; position: absolute; left: -26px; top: 30px; width: 22px; height: 2px; background: #d5e1ed; }
+.git-node { position: relative; display: grid; gap: 0; outline: none; }
+.git-node:focus-visible .git-node-card { outline: 2px solid #2f79b5; outline-offset: 2px; }
+.git-node-card { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #d9e4ee; border-left: 4px solid #7ca5cf; border-radius: 10px; background: #fff; box-shadow: 0 3px 10px rgb(31 82 128 / 5%); transition: border-color 140ms ease, box-shadow 140ms ease; }
+.git-node.tx-card_edit .git-node-card { border-left-color: #3f8f70; }
+.git-node.tx-delta_upload .git-node-card { border-left-color: #c59242; }
+.git-node.tx-rollback .git-node-card { border-left-color: #b96b5c; }
+.git-node.is-selected .git-node-card { box-shadow: 0 0 0 2px #d7e9fa, 0 4px 14px rgb(31 82 128 / 8%); }
+.git-node:hover, .git-node:focus-within { z-index: 30; }
+.git-node:hover .git-node-card { border-color: #a9c5df; box-shadow: 0 8px 20px rgb(31 82 128 / 14%); }
+.git-node-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.git-version { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; padding: 2px 7px; border-radius: 99px; background: #eaf3fc; color: #225b91; font-size: 11px; font-weight: 800; }
+.git-kind { padding: 2px 7px; border-radius: 99px; background: #eef3f8; color: #526b83; font-size: 10px; font-weight: 700; }
+.git-kind.kind-card_edit { background: #e6f5ee; color: #1f7355; }
+.git-kind.kind-delta_upload { background: #fff4e0; color: #8a5a12; }
+.git-kind.kind-rollback { background: #fbeae6; color: #98483a; }
+.git-head-badge { padding: 2px 7px; border-radius: 99px; background: #1f8760; color: #fff; font-size: 9px; font-weight: 800; letter-spacing: .04em; }
+.git-selected-badge { padding: 2px 7px; border-radius: 99px; background: #e8f2fc; color: #28639b; font-size: 9px; font-weight: 700; }
+.git-tx-id { padding: 2px 6px; border-radius: 5px; background: #f2f6fa; color: #38546f; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; cursor: help; }
+.git-node-head time { margin-left: auto; color: #8293a5; font-size: 10px; }
+.git-node-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: #6c8096; font-size: 11px; }
+.git-node-stats { display: flex; flex-wrap: wrap; gap: 6px; }
+.git-stat { padding: 2px 7px; border-radius: 5px; font-size: 10px; font-weight: 700; }
+.git-stat.is-loaded { background: #eaf4fd; color: #2b68a1; }
+.git-stat.is-changed { background: #e9f6ef; color: #1f7557; }
+.git-stat.is-deleted { background: #fbeae6; color: #9c4d3e; }
+.git-stat.is-neutral { background: #f0f3f7; color: #75879a; }
+.git-node-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.git-node-actions .button { min-height: 28px; padding: 4px 10px; font-size: 10px; }
+.git-diff-popover { position: absolute; left: 0; top: calc(100% + 8px); z-index: 70; display: grid; gap: 10px; width: min(640px, 80vw); max-height: 380px; overflow: auto; padding: 12px 14px; border: 1px solid #cbdbe9; border-radius: 11px; background: #fff; box-shadow: 0 18px 40px rgb(18 46 78 / 20%); visibility: hidden; opacity: 0; transform: translateY(-4px); transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease; pointer-events: none; }
+.git-node:hover .git-diff-popover, .git-node:focus-within .git-diff-popover { visibility: visible; opacity: 1; transform: translateY(0); pointer-events: auto; }
+.git-diff-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: #6d8298; font-size: 10px; }
+.git-diff-head code { color: #2d5278; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+.git-diff-empty { margin: 0; color: #70849a; font-size: 11px; }
+.git-diff-section { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid #edf2f7; }
+.git-diff-section h4 { display: flex; justify-content: space-between; margin: 0; font-size: 11px; }
+.git-diff-section h4 span { color: #7a8da0; font-weight: 600; }
+.git-diff-section.is-loaded h4 { color: #245f93; }
+.git-diff-section.is-changed h4 { color: #1f7355; }
+.git-diff-section.is-deleted h4 { color: #98483a; }
+.git-diff-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.git-diff-chips span { padding: 2px 6px; border-radius: 5px; background: #eef5fb; color: #45627f; font-size: 10px; }
+.git-diff-client-list, .git-diff-change-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; font-size: 10px; line-height: 1.45; }
+.git-diff-client-list li, .git-diff-change-list li { padding: 6px 8px; border-radius: 7px; background: #f8fafc; color: #50667e; }
+.git-diff-client-list li span { display: block; color: #7d8fa2; margin-top: 2px; }
+.git-diff-change-list small { color: #8494a5; }
+.git-diff-field { color: #38546f; font-weight: 700; }
+.git-diff-change-list del { color: #a45b4e; }
+.git-diff-change-list ins { color: #1f7a58; font-weight: 700; text-decoration: none; }
+.git-modal-backdrop { position: fixed; inset: 0; z-index: 3000; display: grid; place-items: center; padding: 24px; background: rgb(16 35 57 / 46%); backdrop-filter: blur(3px); }
+.git-modal { display: grid; gap: 14px; width: min(520px, 100%); padding: 20px 22px; border-radius: 16px; background: #fff; box-shadow: 0 24px 60px rgb(10 30 55 / 30%); }
+.git-modal header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.git-modal h3 { margin: 3px 0 0; color: #1e3a59; font-size: 18px; }
+.git-modal p { margin: 0; color: #4d647c; font-size: 12px; line-height: 1.5; }
+.git-modal-close { display: grid; flex: 0 0 34px; width: 34px; height: 34px; place-items: center; padding: 0; border: 1px solid #dfe7ef; border-radius: 50%; background: #f8fafc; color: #5d758f; font-size: 22px; line-height: 1; cursor: pointer; }
+.git-modal footer { display: flex; justify-content: flex-end; gap: 10px; }
+.git-modal-diff-summary { padding: 8px 10px; border-radius: 8px; background: #f5f9fd; color: #45627f; font-size: 11px; }
+
+/* Company edit modal from cards */
+.company-edit-backdrop { position: fixed; inset: 0; z-index: 3100; display: grid; place-items: center; padding: 20px; background: rgb(16 35 57 / 46%); backdrop-filter: blur(3px); }
+.company-edit-dialog { display: grid; gap: 12px; width: min(760px, 96vw); max-height: 90vh; overflow: auto; padding: 20px 22px; border-radius: 16px; background: #fff; box-shadow: 0 24px 60px rgb(10 30 55 / 30%); }
+.company-edit-dialog header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.company-edit-dialog h3 { margin: 4px 0 0; color: #1e3a59; font-size: 19px; }
+.company-edit-form { display: grid; gap: 12px; }
+.company-edit-form fieldset { display: grid; gap: 10px; margin: 0; padding: 12px 14px; border: 1px solid #e1e9f1; border-radius: 10px; background: #fafcfe; }
+.company-edit-form legend { padding: 0 5px; color: #506a84; font-size: 11px; font-weight: 700; }
+.company-edit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.company-edit-grid .company-edit-wide { grid-column: 1 / -1; }
+.company-edit-product-row { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 10px 12px; }
+.company-edit-form textarea { min-height: 70px; resize: vertical; }
+.company-edit-form footer { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .company-edit-grid, .company-edit-product-row { grid-template-columns: 1fr; }
+}
+.card-detail-tools { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.card-edit-button { min-height: 30px; padding: 5px 10px; font-size: 11px; }

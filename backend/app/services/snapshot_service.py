@@ -229,6 +229,7 @@ def create_snapshot_revision(
     idempotency_key: str,
     operation_id: UUID,
     started_event_id: UUID,
+    origin: str = "manual",
 ) -> dict[str, object]:
     event_type = "snapshots.revision"
     request_data = {
@@ -236,6 +237,7 @@ def create_snapshot_revision(
         "expected_source_version": expected_source_version,
         "changes": changes,
         "demo_role": demo_role,
+        "origin": origin,
     }
     request_hash = request_fingerprint(request_data)
     key_hash = idempotency_key_fingerprint(idempotency_key)
@@ -308,6 +310,7 @@ def create_snapshot_revision(
         change_set_json={
             "changed_entities": _changed_entities(normalized_changes),
             "parent_version": original.version,
+            "origin": origin,
         },
     )
     session.add(child)

@@ -12,6 +12,7 @@ import type { DemoRole } from "./DemoRoleSwitcher";
 import { CoverageGraph } from "./graph/CoverageGraph";
 import { EvidenceCardPanel } from "../evidence-cards/EvidenceCardPanel";
 import { ExportDialog } from "../exports/ExportDialog";
+import { VersionHistoryTree } from "../history/VersionHistoryTree";
 import { ImportWorkflow } from "../import/ImportWorkflow";
 import { SnapshotDeltaPanel } from "../import/SnapshotDeltaPanel";
 import { SnapshotRevisionPanel } from "../import/SnapshotRevisionPanel";
@@ -189,6 +190,7 @@ export function CoverageDashboard({
   const [snapshotRefresh, setSnapshotRefresh] = useState(0);
   const [loadingGraph, setLoadingGraph] = useState(false);
   const [error, setError] = useState("");
+  const [revisionNotice, setRevisionNotice] = useState("");
 
   const selectedSnapshot = snapshots.find((item) => item.snapshot_id === selectedSnapshotId) ?? null;
   const regionOptions = facets.regional_centers.length ? facets.regional_centers : facets.region;
@@ -303,6 +305,12 @@ export function CoverageDashboard({
     setSnapshotRefresh((current) => current + 1);
   }
 
+  function onCompanyUpdated(snapshot: Snapshot, sourceClientId: string) {
+    setRevisionNotice(`Транзакция tx-${snapshot.snapshot_id.slice(0, 8)} сохранена: ${snapshot.snapshot_date} · версия ${snapshot.version}. История версий обновлена.`);
+    setFocusClientId(sourceClientId);
+    onSnapshotCreated(snapshot);
+  }
+
   return (
     <section className={`coverage-dashboard redesigned-dashboard${section === "cards" ? " cards-view" : ""}`} aria-labelledby="coverage-title">
       {section !== "history" && section !== "import" && (
@@ -314,7 +322,7 @@ export function CoverageDashboard({
                 const nextId = event.currentTarget.value;
                 const next = snapshots.find((snapshot) => snapshot.snapshot_id === nextId);
                 if (next) recordInteraction("ui.snapshot_selected", { demoRole: role, snapshotId: next.snapshot_id, snapshotVersion: next.version });
-                setSelectedSnapshotId(nextId); setActiveProductCode(null); clearFilters();
+                setSelectedSnapshotId(nextId); setActiveProductCode(null); setRevisionNotice(""); clearFilters();
               }} disabled={loadingSnapshots || snapshots.length === 0}>
                 {snapshots.map((snapshot) => <option key={snapshot.snapshot_id} value={snapshot.snapshot_id}>{snapshot.snapshot_date} · v{snapshot.version}</option>)}
               </select>
@@ -376,18 +384,20 @@ export function CoverageDashboard({
         </section>
       )}
 
-      {section === "cards" && selectedSnapshotId && selectedProducts.length > 0 && <EvidenceCardPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} focusClientId={focusClientId} />}
+      {section === "cards" && revisionNotice && <p className="notice notice-success" role="status">{revisionNotice}</p>}
+      {section === "cards" && selectedSnapshotId && selectedProducts.length > 0 && <EvidenceCardPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} focusClientId={focusClientId} onCompanyUpdated={onCompanyUpdated} />}
       {section === "history" && (
-        <section className="workspace-card snapshot-history" aria-labelledby="snapshot-history-title">
-          <div className="section-heading"><div><p className="eyebrow">Не сравнение показателей · версии исходных данных</p><h2 id="snapshot-history-title">История срезов</h2></div></div>
-          <p className="field-hint">Каждая загрузка и корректировка создаёт отдельную версию. Выбери версию, чтобы открыть портфель по этим данным.</p>
-          {snapshots.length ? <div className="snapshot-history-list">{snapshots.map((snapshot) => (
-            <button type="button" key={snapshot.snapshot_id} className={`snapshot-history-row${snapshot.snapshot_id === selectedSnapshotId ? " is-current" : ""}`} onClick={() => { setSelectedSnapshotId(snapshot.snapshot_id); onNavigate?.("overview"); }}>
-              <span className="snapshot-history-date">{snapshot.snapshot_date}</span><strong>Версия {snapshot.version}</strong><small>{snapshot.snapshot_id === selectedSnapshotId ? "Выбрана" : "Сохранённый срез"}</small><b>{snapshot.snapshot_id === selectedSnapshotId ? "Открыта" : "Открыть портфель →"}</b>
-            </button>
-          ))}</div> : <p className="empty-state">Срезов пока нет.</p>}
-          <SnapshotRevisionPanel onSnapshotCreated={onSnapshotCreated} />
-        </section>
+        <VersionHistoryTree
+          role={role}
+          selectedSnapshotId={selectedSnapshotId}
+          refreshKey={snapshotRefresh}
+          onSnapshotCreated={onSnapshotCreated}
+          onOpenSnapshot={(snapshotId) => {
+            setSelectedSnapshotId(snapshotId);
+            lastLoggedFilterHash.current = null;
+            onNavigate?.("overview");
+          }}
+        />
       )}
       {section === "import" && role === "administrator" && <><ImportWorkflow onSnapshotCreated={onSnapshotCreated} /><SnapshotDeltaPanel onSnapshotCreated={onSnapshotCreated} /><SnapshotRevisionPanel onSnapshotCreated={onSnapshotCreated} /></>}
       {section === "export" && selectedSnapshotId && graph && selectedProducts.length > 0 && <ExportDialog snapshotId={selectedSnapshotId} snapshotDate={selectedSnapshot?.snapshot_date} filters={cardFilters} filterSummary={activeFilterSummary} filtersHash={graph.filters_hash} groupBy="regional_center" level="clients" includeContext={false} highlightedClientId={highlightedClientId} role={role} />}

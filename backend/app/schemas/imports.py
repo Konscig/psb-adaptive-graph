@@ -48,6 +48,12 @@ class SnapshotRevisionRequest(StrictRequestModel):
     expected_source_version: int = Field(ge=1)
     changes: list[RevisionChange] = Field(min_length=1, max_length=500)
     demo_role: Literal["administrator", "analysis"] = "administrator"
+    origin: Literal["manual", "card_edit"] = "manual"
+
+
+class SnapshotRollbackRequest(StrictRequestModel):
+    expected_head_version: int = Field(ge=1)
+    demo_role: Literal["administrator", "analysis"] = "administrator"
 
 
 class SnapshotDeltaPreviewRequest(StrictRequestModel):
