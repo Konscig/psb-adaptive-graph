@@ -1,0 +1,12 @@
+{
+  "manifest_version": "1",
+  "data_mode": "public",
+  "package_name": "fns-open-public-organizations",
+  "package_version": "1.0.0",
+  "generated_on": "2026-11-30",
+  "files": {
+    "organizations.json": "f1ef9ab3142c796a2ded9fb765d223032e0cab2ae6a131f31189a19e58f7e2d4",
+    "sources.json": "603c902a486aa7e5e171956a157bb140cf3e1304c528b2b4bc21fc96b1edddbe"
+  },
+  "manifest_sha256": "69e6d3d30b3eed469b619d08324cb5db239f0d6db43c40381a4e399b2e3fdd22"
+}

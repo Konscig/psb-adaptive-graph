@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    # Sync I/O avoids sporadic PostgreSQL 18 AIO worker crashes observed in
+    # Docker Desktop during the customer demo (server went into recovery).
+    command: ["postgres", "-c", "io_method=sync"]
+    shm_size: 256mb
+    environment:
+      POSTGRES_DB: coverage
+      POSTGRES_USER: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d coverage"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      APP_DATABASE_URL: postgresql+psycopg://postgres@db:5432/coverage
+      APP_ALLOWED_ORIGIN: http://127.0.0.1:8000
+      APP_STORAGE_DIR: /app/storage
+      APP_DOCUMENT_LLM_ENABLED: ${APP_DOCUMENT_LLM_ENABLED:-false}
+      APP_DOCUMENT_LLM_APPROVED_SHA256: ${APP_DOCUMENT_LLM_APPROVED_SHA256:-}
+      APP_DOCUMENT_LLM_TOKENIZER_FILE: ${APP_DOCUMENT_LLM_TOKENIZER_FILE:-/app/data/tokenizers/gigachat4.json}
+      APP_DOCUMENT_LLM_MAX_FRAGMENT_TOKENS: ${APP_DOCUMENT_LLM_MAX_FRAGMENT_TOKENS:-6000}
+      APP_DOCUMENT_LLM_REQUEST_TIMEOUT_SECONDS: ${APP_DOCUMENT_LLM_REQUEST_TIMEOUT_SECONDS:-120}
+      APP_DOCUMENT_LLM_TOTAL_TIMEOUT_SECONDS: ${APP_DOCUMENT_LLM_TOTAL_TIMEOUT_SECONDS:-240}
+      APP_DOCUMENT_LLM_ENDPOINT: ${APP_DOCUMENT_LLM_ENDPOINT:-https://foundation-models.api.cloud.ru/v1/chat/completions}
+      APP_DOCUMENT_LLM_MODEL: ${APP_DOCUMENT_LLM_MODEL:-GigaChat/GigaChat-4-708B-A41}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - demo_storage:/app/storage
+      - ./data:/app/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  demo_storage:

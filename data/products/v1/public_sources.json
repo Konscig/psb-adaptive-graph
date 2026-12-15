@@ -1,0 +1,13 @@
+{
+  "checked_on": "2026-12-14",
+  "scope": "Проверенные публичные страницы банка; условия не копируются и могут измениться",
+  "products": {
+    "BANK-GUARANTEE": [{"title": "Банковские гарантии ПСБ", "url": "https://www.psbank.ru/business/loans/guaranties", "snippet": "Банк описывает гарантию как обеспечение обязательств по государственным и коммерческим контрактам."}],
+    "BANK-FACTORING-DOMESTIC": [{"title": "Факторинг ПСБ", "url": "https://www.psbank.ru/corporate/factoring/psb", "snippet": "Публичная страница описывает финансирование расчётов с покупателями через факторинг."}],
+    "BANK-FACTORING-INTERNATIONAL": [{"title": "Факторинг ПСБ", "url": "https://www.psbank.ru/corporate/factoring/psb", "snippet": "Публичная страница упоминает работу с клиентами и дебиторами в России и за рубежом; конкретные условия нужно уточнять."}],
+    "BANK-CONTEXT-SETTLEMENT": [{"title": "Расчётное обслуживание ПСБ", "url": "https://www.psbank.ru/business/cashservice", "snippet": "На странице банк описывает открытие расчётного счёта и расчёты бизнеса."}],
+    "BANK-PAYROLL": [{"title": "Зарплатный проект ПСБ", "url": "https://www.psbank.ru/business/salaryprojects/tvoy-plus", "snippet": "Страница описывает подключение зарплатного проекта и перечисление выплат сотрудникам."}],
+    "BANK-LEASING": [{"title": "Лизинг ПСБ", "url": "https://www.psbank.ru/corporate/leasing", "snippet": "Страница описывает лизинг транспорта, техники, оборудования и другого имущества для бизнеса."}],
+    "BANK-LETTERS-OF-CREDIT": [{"title": "Аккредитивы ПСБ", "url": "https://www.psbank.ru/business/documentaryoperations", "snippet": "Банк описывает аккредитив для безналичных расчётов по сделке с оплатой при соблюдении согласованных условий."}]
+  }
+}

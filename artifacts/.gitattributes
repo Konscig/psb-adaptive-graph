@@ -1,0 +1,4 @@
+# Preserve the exact bytes recorded in the document import SHA-256 manifests.
+document-import-*/**/inputs/*.pdf binary
+document-import-*/**/inputs/*.docx binary
+document-import-*/**/inputs/*.xlsx binary

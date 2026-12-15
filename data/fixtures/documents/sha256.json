@@ -1,0 +1,8 @@
+{
+  "purpose": "SHA-256 для APP_DOCUMENT_LLM_APPROVED_SHA256 при проверке импорта PDF/DOCX из синтетического демонабора",
+  "files": {
+    "KM_brief_call_DEMO-CL-001_BaltMashProekt.pdf": "30d5c437b1c458af3c15546ad9f9614094dc4c9865b989a5971d4e6059afcb31",
+    "KM_notes_log_portfolio_sample.xlsx": "575a7662e3412b12ac0c4374b1e6b42aeb9570546840705db4871782d627f9a7",
+    "KM_visit_notes_DEMO-CL-033_NevaEngineering.docx": "b1bb67b7dad158c2d140d97fb849fb0d9e68c72cfe15bfba17eb73513123b25c"
+  }
+}

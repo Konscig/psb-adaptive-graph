@@ -1,3 +1,13 @@
+<!--
+Sync Impact Report
+Version: 1.0.0 -> 1.0.1 (PATCH)
+Modified principles: none
+Added sections: none
+Removed sections: none
+Governance metadata: Ratification date recorded as 2026-11-30 following user confirmation.
+Deferred placeholders: none
+-->
+
 # Конституция проекта ПСБ × ИТМО
 
 ## Core Principles
@@ -161,4 +171,4 @@
 конституцией. Невыполненное правило или отсутствующее доказательство остаётся
 открытым пунктом и не описывается как выполненное.
 
-**Version**: 1.0.0 | **Ratified**: TODO(RATIFICATION_DATE): дата формального утверждения не указана в артефактах | **Last Amended**: 2026-11-30
+**Version**: 1.0.1 | **Ratified**: 2026-11-30 | **Last Amended**: 2026-11-30

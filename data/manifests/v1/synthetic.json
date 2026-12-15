@@ -1,0 +1,24 @@
+{
+  "manifest_version": "1",
+  "data_mode": "synthetic",
+  "package_name": "psb-dms-synthetic-demo",
+  "package_version": "1.0.0",
+  "generator_version": "1",
+  "seed": 20261130,
+  "snapshots": [
+    {
+      "snapshot_date": "2026-06-30",
+      "version": 1,
+      "client_count": 12,
+      "content_sha256": "cdd93d6de46d1c62b0a59ac49f044a8d665c8faa1dc9937d11c036c0507be382"
+    },
+    {
+      "snapshot_date": "2026-11-30",
+      "version": 1,
+      "client_count": 12,
+      "content_sha256": "a4b85290b068a58ad0199ab84ae92930f0bd52336542440930ea58c0ea8bda9f"
+    }
+  ],
+  "expected_cases_sha256": "84e98eead2a55765645558850b6e25456473355777cdfc194287fecb1c2ffe45",
+  "manifest_sha256": "9c1ddf76661dd2ab435bec8553742e5a169f13474d9d69c2ea41325e41cce7aa"
+}
