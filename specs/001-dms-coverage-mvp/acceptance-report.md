@@ -28,7 +28,7 @@
 |---|---|
 | `python -m app.cli validate-package --path ../data` | Synthetic и public манифесты валидны |
 | `pytest tests` из `backend/` | 179 passed (изолированная SQLite; PostgreSQL в Docker не проброшен на localhost) |
-| `npm test` из `frontend/` | 16 passed в 9 test files |
+| `npm test` из `frontend/` | 17 passed в 9 test files |
 | `npm run build` | TypeScript и Vite build прошли |
 | `npm run e2e` | 2 failed: старые e2e-сценарии ищут переключатель «Публичные факты» в навигации, которого нет в текущем редизайне; synthetic-flow проверяется unit-тестами и браузерным smoke |
 | `git diff --check` перед логическими коммитами | прошло для staged diff |

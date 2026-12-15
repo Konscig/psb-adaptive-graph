@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { analyzeCard, chatWithAgent, fetchAgentRun, fetchAgentRuns, type AgentAnswer, type AgentRunDetail, type AgentRunSummary, type ProductState } from "../../api/cards";
+import { chatWithAgent, fetchAgentRun, fetchAgentRuns, type AgentAnswer, type AgentRunDetail, type AgentRunSummary, type ProductState } from "../../api/cards";
 
 type Message = { role: "user" | "assistant"; content: string; result?: AgentAnswer };
 
@@ -32,13 +32,24 @@ function Skeleton() {
   return <div className="agent-skeleton" aria-busy="true" aria-label="Агент проверяет данные и готовит краткую сводку">
     <span className="skeleton-line wide" /><span className="skeleton-line" /><span className="skeleton-line short" />
     <div className="skeleton-cards"><span /><span /><span /></div>
-    <p>Проверяю профиль, каталог и основания для разговора…</p>
+    <p>GigaChat проверяет профиль, каталог и основания для разговора…</p>
   </div>;
 }
 
-export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial?: AgentAnswer }) {
+export function CompanyAgentPanel({
+  cardId,
+  initial,
+  generating = false,
+  generationError = "",
+  onRetry,
+}: {
+  cardId: string;
+  initial?: AgentAnswer;
+  generating?: boolean;
+  generationError?: string;
+  onRetry?: () => void;
+}) {
   const [analysis, setAnalysis] = useState<AgentAnswer | undefined>();
-  const [loading, setLoading] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [error, setError] = useState("");
   const [question, setQuestion] = useState("");
@@ -55,24 +66,11 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
   useEffect(() => {
     let active = true;
     const currentInitial = initialRef.current;
-    const saved = currentInitial?.agent_version === "9" && currentInitial.status === "succeeded" ? currentInitial : undefined;
+    const saved = currentInitial?.agent_version === "9" ? currentInitial : undefined;
     setAnalysis(saved); setMessages([]); setOpenedRun(null); setError("");
     void fetchAgentRuns(cardId).then((value) => { if (active) setRuns(value.items); }).catch(() => { if (active) setRuns([]); });
-    if (!saved) {
-      setLoading(true);
-      void analyzeCard(cardId).then((value) => { if (active) { setAnalysis(value); void fetchAgentRuns(cardId).then((list) => { if (active) setRuns(list.items); }); } })
-        .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : "Анализ недоступен"); })
-        .finally(() => { if (active) setLoading(false); });
-    } else setLoading(false);
     return () => { active = false; };
   }, [cardId, initialVersion, initialRunId, initialStatus]);
-
-  async function retry() {
-    setLoading(true); setError("");
-    try { setAnalysis(await analyzeCard(cardId, true)); setRuns((await fetchAgentRuns(cardId)).items); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Анализ недоступен"); }
-    finally { setLoading(false); }
-  }
 
   async function ask() {
     const text = question.trim();
@@ -103,9 +101,20 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
 
   return <section className="company-agent-panel" aria-labelledby="company-agent-title">
     <div className="section-heading"><div><p className="eyebrow">По всем продуктам банка</p><h4 id="company-agent-title">Вывод для разговора</h4></div>
-      {analysis && <span className="agent-model-label">ИИ-агент · {analysis.status === "partial" ? "неполный ответ" : "готово"}</span>}</div>
-    {loading && <Skeleton />}
-    {!loading && analysis && <div className="agent-structured">
+      {(generating || analysis) && (
+        <span className="agent-model-label">
+          {generating ? "ИИ-агент · генерирую…" : `ИИ-агент · ${analysis?.status === "partial" ? "неполный ответ" : "готово"}`}
+        </span>
+      )}
+    </div>
+    {generating && <Skeleton />}
+    {!generating && !analysis && !error && !generationError && (
+      <div className="agent-empty-state">
+        <strong>Рекомендации GigaChat ещё не сгенерированы</strong>
+        <p className="field-hint">Компания и её факты доступны сразу. Нажмите «Сгенерировать рекомендации» вверху списка компаний — прогресс будет виден на карточках.</p>
+      </div>
+    )}
+    {!generating && analysis && <div className="agent-structured">
       <div className="agent-summary"><span>Коротко</span><p>{analysis.summary}</p></div>
       <div className="agent-columns">
         <section><h5>Что обсудить</h5>{analysis.proposals.length ? <div className="agent-proposals">{analysis.proposals.map((item) =>
@@ -121,7 +130,16 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
         <a href="/docs" target="_blank" rel="noreferrer">Контракты инструментов в Swagger</a>
       </details>
     </div>}
-    {!loading && (error || analysis?.status === "partial") && <div className="agent-retry"><p role="alert">{error || (analysis?.model?.includes("недоступен") ? "GigaChat временно недоступен — показаны проверенные данные среза и обоснованные темы для обсуждения. Можно повторить анализ позже." : "Модель вернула неполный ответ; факты из среза сохранены.")}</p><button className="button button-secondary" type="button" onClick={() => void retry()}>Повторить анализ</button></div>}
+    {!generating && (error || generationError || analysis?.status === "partial") && (
+      <div className="agent-retry">
+        <p role="alert">
+          {generationError || error || (analysis?.model?.includes("недоступен")
+            ? "GigaChat временно недоступен — показаны проверенные данные среза и обоснованные темы для обсуждения. Можно повторить анализ позже."
+            : "Модель вернула неполный ответ; факты из среза сохранены.")}
+        </p>
+        <button className="button button-secondary" type="button" onClick={() => onRetry?.()} disabled={!onRetry}>Повторить анализ</button>
+      </div>
+    )}
     <div className="agent-chat"><div className="agent-chat-heading"><h5>Спросить о компании или продукте</h5><small>Ответы и вызовы инструментов сохраняются в истории карточки.</small></div>
       {messages.map((item, index) => <div className={`agent-chat-message ${item.role}`} key={index}><strong>{item.role === "user" ? "Вопрос" : "Ответ"}</strong><p>{item.content}</p>{item.result && <details><summary>Как получен ответ</summary><TraceView result={item.result} /></details>}</div>)}
       {chatLoading && <Skeleton />}

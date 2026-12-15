@@ -3375,3 +3375,30 @@ h1 {
 .graph-tree-modal-products h4 { margin: 0; color: #3f5a76; font-size: 12px; }
 .graph-tree-modal footer { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 @media (max-width: 560px) { .graph-tree-modal-facts { grid-template-columns: 1fr; } }
+
+/* GigaChat recommendation generation controls and per-card progress indicators */
+.cards-panel-heading { align-items: center; }
+.cards-generation-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.cards-generation-summary { color: #5f748b; font-size: 11px; font-weight: 650; }
+.cards-generation-status { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border: 1px solid #cfe0ee; border-radius: 9px; background: #f4f9ff; color: #2c5a86; font-size: 12px; }
+.ui-spinner { display: inline-block; flex: 0 0 auto; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ui-spin .8s linear infinite; }
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+.button .ui-spinner { width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; }
+.button:disabled .ui-spinner { opacity: .85; }
+.card-choice-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.evidence-card-choice .card-choice-heading strong { color: #172b4d; }
+.evidence-card-choice .card-ai-indicator { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; height: 22px; border: 1px solid #d8e2ec; border-radius: 50%; background: #f5f8fb; color: #7f91a4; font-size: 9px; font-style: normal; font-weight: 800; line-height: 1; }
+.evidence-card-choice .card-ai-indicator .ui-spinner { width: 12px; height: 12px; border-width: 2px; border-color: currentColor; border-right-color: transparent; }
+.evidence-card-choice .card-ai-indicator.is-loading { border-color: #9bc2e4; background: #eaf4fd; color: #2b70ad; }
+.evidence-card-choice .card-ai-indicator.is-pending { border-color: #cfdae5; background: #f5f8fb; color: #8fa1b3; }
+.evidence-card-choice .card-ai-indicator.is-pending .ui-spinner { animation-duration: 1.6s; opacity: .55; }
+.evidence-card-choice .card-ai-indicator.is-done { border-color: #a9d7c3; background: #e7f6ef; color: #1f7a58; }
+.evidence-card-choice .card-ai-indicator.is-partial,
+.evidence-card-choice .card-ai-indicator.is-error { border-color: #e3c08b; background: #fff5e6; color: #a56716; }
+.agent-empty-state { display: grid; gap: 5px; padding: 14px; border: 1px dashed #cfdbe7; border-radius: 10px; background: #f8fbfe; color: #415b76; }
+.agent-empty-state strong { font-size: 12px; }
+.agent-empty-state p { margin: 0; }
+.evidence-card-choice { width: 100%; min-width: 0; box-sizing: border-box; }
+.evidence-card-choice .card-choice-heading { width: 100%; min-width: 0; }
+.evidence-card-choice .card-choice-heading strong { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.workspace-content--cards .evidence-card-list { overflow-x: hidden; }

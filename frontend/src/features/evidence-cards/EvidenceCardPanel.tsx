@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createCardRun, fetchCard, type CardRun, type EvidenceCard, type ProductState } from "../../api/cards";
+import { analyzeCard, createCardRun, fetchCard, type AgentAnswer, type CardRun, type EvidenceCard, type ProductState } from "../../api/cards";
 import type { DemoRole } from "../coverage/DemoRoleSwitcher";
 import { CardFeedbackForm } from "./CardFeedbackForm";
 import { CompanyAgentPanel } from "./CompanyAgentPanel";
@@ -23,6 +23,30 @@ const FACT_LABELS: Record<string, string> = {
   warning: "Предупреждение", risk: "Риск", concern: "Замечание", restriction: "Ограничение",
 };
 const factLabel = (kind: string) => FACT_LABELS[kind] ?? "Сведение из источника";
+
+type CardAiStatus = "idle" | "pending" | "generating" | "done" | "partial" | "error";
+
+const AI_STATUS_TEXT: Record<CardAiStatus, string> = {
+  idle: "Рекомендации GigaChat ещё не сгенерированы",
+  pending: "В очереди на генерацию рекомендаций",
+  generating: "GigaChat генерирует рекомендации для этой компании",
+  done: "Рекомендации GigaChat готовы",
+  partial: "GigaChat вернул неполный ответ",
+  error: "Ошибка генерации рекомендаций",
+};
+
+function AiIndicator({ status }: { status: CardAiStatus }) {
+  const loading = status === "generating" || status === "pending";
+  return (
+    <span
+      className={`card-ai-indicator is-${status === "generating" ? "loading" : status}`}
+      title={AI_STATUS_TEXT[status]}
+      aria-label={AI_STATUS_TEXT[status]}
+    >
+      {loading ? <span className="ui-spinner" aria-hidden="true" /> : status === "done" ? "✓" : status === "partial" || status === "error" ? "!" : "AI"}
+    </span>
+  );
+}
 
 function gapLabel(gap: string, products: EvidenceCard["card_payload"]["products"]) {
   if (gap.startsWith("product_state_")) {
@@ -75,65 +99,205 @@ export function EvidenceCardPanel({
   const [selected, setSelected] = useState<EvidenceCard | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [agentResults, setAgentResults] = useState<Record<string, AgentAnswer>>({});
+  const [generationStatuses, setGenerationStatuses] = useState<Record<string, CardAiStatus>>({});
+  const [generationErrors, setGenerationErrors] = useState<Record<string, string>>({});
+  const [generationRunning, setGenerationRunning] = useState(false);
+  const [generationCurrentId, setGenerationCurrentId] = useState<string | null>(null);
+  const [generationProgress, setGenerationProgress] = useState({ done: 0, total: 0 });
+  const [generationNotice, setGenerationNotice] = useState("");
   const requestSeq = useRef(0);
+  const generationSeq = useRef(0);
   const listRef = useRef<HTMLElement | null>(null);
+  const focusRef = useRef(focusClientId);
+  focusRef.current = focusClientId;
   const filterKey = useMemo(() => JSON.stringify(filters), [filters]);
 
   useEffect(() => {
-    requestSeq.current += 1;
+    const requestId = ++requestSeq.current;
+    const generationId = ++generationSeq.current;
     setRun(null);
     setSelected(null);
-    setLoading(false);
+    setLoading(true);
     setError("");
+    setAgentResults({});
+    setGenerationStatuses({});
+    setGenerationErrors({});
+    setGenerationRunning(false);
+    setGenerationCurrentId(null);
+    setGenerationProgress({ done: 0, total: 0 });
+    setGenerationNotice("");
+    if (!snapshotId) {
+      setLoading(false);
+      return undefined;
+    }
+    void (async () => {
+      try {
+        const result = await createCardRun(snapshotId, filters, role);
+        if (requestId !== requestSeq.current || generationId !== generationSeq.current) return;
+        const focus = focusRef.current;
+        const target = (focus ? result.cards.find((card) => card.source_client_id === focus) : null) ?? result.cards[0];
+        const targetCard = target ? await fetchCard(target.card_id) : null;
+        if (requestId !== requestSeq.current || generationId !== generationSeq.current) return;
+        setRun(result);
+        setSelected(targetCard);
+      } catch (reason) {
+        if (requestId === requestSeq.current) {
+          setError(reason instanceof Error ? reason.message : "Не удалось подготовить карточки");
+        }
+      } finally {
+        if (requestId === requestSeq.current) setLoading(false);
+      }
+    })();
+    return () => {
+      requestSeq.current += 1;
+      generationSeq.current += 1;
+    };
   }, [snapshotId, filterKey]);
 
-  async function generate(focusId: string | null = focusClientId) {
-    const requestId = ++requestSeq.current;
-    setLoading(true); setError("");
-    try {
-      const result = await createCardRun(snapshotId, filters, role);
-      if (requestId !== requestSeq.current) return;
-      const target = (focusId ? result.cards.find((card) => card.source_client_id === focusId) : null) ?? result.cards[0];
-      const targetCard = target ? await fetchCard(target.card_id) : null;
-      if (requestId !== requestSeq.current) return;
-      setRun(result);
-      setSelected(targetCard);
-    } catch (reason) {
-      if (requestId === requestSeq.current) {
-        setError(reason instanceof Error ? reason.message : "Не удалось подготовить карточки");
-      }
-    } finally {
-      if (requestId === requestSeq.current) setLoading(false);
+  useEffect(() => {
+    if (!focusClientId || !run) return;
+    const target = run.cards.find((card) => card.source_client_id === focusClientId);
+    if (target && selected?.card_id !== target.card_id) void openCard(target.card_id);
+  }, [focusClientId]);
+
+  function scrollCardInList(list: HTMLElement, cardId: string, center = false) {
+    const button = list.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`);
+    if (!button) return;
+    const listRect = list.getBoundingClientRect();
+    const buttonRect = button.getBoundingClientRect();
+    if (listRect.height <= 0) return;
+    if (center) {
+      list.scrollTop += (buttonRect.top + buttonRect.height / 2) - (listRect.top + listRect.height / 2);
+      return;
+    }
+    const margin = 8;
+    if (buttonRect.top < listRect.top + margin) {
+      list.scrollTop -= listRect.top + margin - buttonRect.top;
+    } else if (buttonRect.bottom > listRect.bottom - margin) {
+      list.scrollTop += buttonRect.bottom - listRect.bottom + margin;
     }
   }
 
   useEffect(() => {
-    if (!focusClientId || !snapshotId) return;
-    void generate(focusClientId);
-  }, [focusClientId, snapshotId, filterKey]);
-
-  useEffect(() => {
     if (!selected || !run) return;
     const list = listRef.current;
-    const button = list?.querySelector<HTMLElement>(`[data-card-id="${selected.card_id}"]`);
-    if (!list || !button) return;
-    const scrollToSelected = () => {
-      const listRect = list.getBoundingClientRect();
-      const buttonRect = button.getBoundingClientRect();
-      const margin = 8;
-      if (listRect.height <= 0) return;
-      if (buttonRect.top < listRect.top + margin) {
-        list.scrollTop -= listRect.top + margin - buttonRect.top;
-      } else if (buttonRect.bottom > listRect.bottom - margin) {
-        list.scrollTop += buttonRect.bottom - listRect.bottom + margin;
-      }
-    };
+    if (!list) return;
+    const scrollToSelected = () => scrollCardInList(list, selected.card_id);
     if (typeof requestAnimationFrame === "function") {
       const frame = requestAnimationFrame(scrollToSelected);
       return () => cancelAnimationFrame(frame);
     }
     scrollToSelected();
   }, [selected?.card_id, run?.run_id]);
+
+  useEffect(() => {
+    if (!generationRunning || !generationCurrentId) return;
+    const list = listRef.current;
+    if (!list) return;
+    const scrollToCurrent = () => scrollCardInList(list, generationCurrentId, true);
+    if (typeof requestAnimationFrame === "function") {
+      const frame = requestAnimationFrame(scrollToCurrent);
+      return () => cancelAnimationFrame(frame);
+    }
+    scrollToCurrent();
+  }, [generationRunning, generationCurrentId]);
+
+  function savedAnalysis(card: EvidenceCard): AgentAnswer | undefined {
+    return agentResults[card.card_id] ?? card.card_payload.agent_analysis;
+  }
+
+  function isReady(answer?: AgentAnswer): boolean {
+    return Boolean(answer && answer.agent_version === "9" && answer.status === "succeeded");
+  }
+
+  function aiStatus(card: EvidenceCard): CardAiStatus {
+    if (generationRunning && generationCurrentId === card.card_id) return "generating";
+    const explicit = generationStatuses[card.card_id];
+    if (explicit) return explicit;
+    const answer = savedAnalysis(card);
+    if (answer?.agent_version === "9") return answer.status === "succeeded" ? "done" : "partial";
+    return "idle";
+  }
+
+  async function runCards(cards: EvidenceCard[], force: boolean) {
+    const seq = generationSeq.current;
+    if (!cards.length) return;
+    setGenerationRunning(true);
+    setGenerationCurrentId(null);
+    setGenerationNotice("");
+    setGenerationProgress({ done: 0, total: cards.length });
+    setGenerationErrors((previous) => {
+      const next = { ...previous };
+      cards.forEach((card) => { delete next[card.card_id]; });
+      return next;
+    });
+    setGenerationStatuses((previous) => {
+      const next = { ...previous };
+      cards.forEach((card) => { next[card.card_id] = "pending"; });
+      return next;
+    });
+    let done = 0;
+    let failed = 0;
+    for (const card of cards) {
+      if (seq !== generationSeq.current) return;
+      setGenerationCurrentId(card.card_id);
+      setGenerationStatuses((previous) => ({ ...previous, [card.card_id]: "generating" }));
+      try {
+        const answer = await analyzeCard(card.card_id, force);
+        if (seq !== generationSeq.current) return;
+        setAgentResults((previous) => ({ ...previous, [card.card_id]: answer }));
+        if (answer.status === "succeeded") {
+          setGenerationStatuses((previous) => ({ ...previous, [card.card_id]: "done" }));
+        } else {
+          failed += 1;
+          setGenerationStatuses((previous) => ({ ...previous, [card.card_id]: "partial" }));
+          setGenerationErrors((previous) => ({
+            ...previous,
+            [card.card_id]: "Модель вернула неполный ответ. Повторите генерацию или нажмите «Повторить анализ» в карточке.",
+          }));
+        }
+      } catch (reason) {
+        if (seq !== generationSeq.current) return;
+        failed += 1;
+        const message = reason instanceof Error ? reason.message : "Не удалось получить рекомендации";
+        setGenerationStatuses((previous) => ({ ...previous, [card.card_id]: "error" }));
+        setGenerationErrors((previous) => ({ ...previous, [card.card_id]: message }));
+      }
+      done += 1;
+      if (seq !== generationSeq.current) return;
+      setGenerationProgress({ done, total: cards.length });
+    }
+    if (seq !== generationSeq.current) return;
+    setGenerationRunning(false);
+    setGenerationCurrentId(null);
+    setGenerationNotice(failed
+      ? `Генерация завершена: готово ${done - failed} из ${done}, неполных или с ошибкой — ${failed}.`
+      : `Рекомендации готовы: ${done}.`);
+  }
+
+  function startGeneration() {
+    if (!run || loading || generationRunning) return;
+    const pending = run.cards.filter((card) => !isReady(savedAnalysis(card)));
+    if (!pending.length) {
+      setGenerationNotice("Рекомендации уже сгенерированы для всех компаний.");
+      return;
+    }
+    const selectedPending = selected && !isReady(savedAnalysis(selected))
+      ? pending.find((card) => card.card_id === selected.card_id)
+      : undefined;
+    const ordered = selectedPending
+      ? [selectedPending, ...pending.filter((card) => card.card_id !== selectedPending.card_id)]
+      : pending;
+    void runCards(ordered, false);
+  }
+
+  function retryCard(cardId: string) {
+    if (generationRunning) return;
+    const card = run?.cards.find((item) => item.card_id === cardId) ?? (selected?.card_id === cardId ? selected : undefined);
+    if (!card) return;
+    void runCards([card], true);
+  }
 
   async function openCard(cardId: string) {
     const requestId = ++requestSeq.current;
@@ -161,17 +325,46 @@ export function EvidenceCardPanel({
   ].filter((item) => item.value !== null && item.value !== undefined && item.value !== "");
   const stateSummary = (card: EvidenceCard) => (card.card_payload.products ?? [])
     .map((item) => `${item.name}: ${STATE_LABELS[item.state].label}`).join(" · ") || "Состояния продуктов не записаны";
+  const readyCount = run ? run.cards.filter((card) => isReady(savedAnalysis(card))).length : 0;
+  const selectedAnalysis = selected ? agentResults[selected.card_id] ?? selected.card_payload.agent_analysis : undefined;
+  const selectedGenerating = Boolean(generationRunning && selected && generationCurrentId === selected.card_id);
+  const currentCardName = generationCurrentId
+    ? run?.cards.find((card) => card.card_id === generationCurrentId)?.display_name
+    : undefined;
 
   return (
     <section className="workspace-card evidence-card-panel redesigned-evidence-panel" aria-labelledby="evidence-cards-title">
-      <div className="section-heading">
+      <div className="section-heading cards-panel-heading">
         <div><p className="eyebrow">Текущий срез · выбранные продукты</p><h2 id="evidence-cards-title">Карточки компаний и оснований</h2></div>
-        <button className="button button-primary" type="button" onClick={() => void generate()} disabled={!snapshotId || loading}>
-          {loading ? "Собираю карточки…" : "Показать компании"}
-        </button>
+        <div className="cards-generation-controls">
+          {run && <span className="cards-generation-summary">GigaChat: {readyCount} из {run.card_count} готовы</span>}
+          <button
+            className="button button-primary cards-generate-button"
+            type="button"
+            onClick={() => void startGeneration()}
+            disabled={!run || loading || generationRunning}
+          >
+            {generationRunning
+              ? <><span className="ui-spinner" aria-hidden="true" />Генерирую… {generationProgress.done} из {generationProgress.total}</>
+              : "Сгенерировать рекомендации"}
+          </button>
+        </div>
       </div>
-      <p className="field-hint">Выберите компанию: её данные, подтверждённые факты и короткий вывод агента находятся в одной карточке.</p>
+      <p className="field-hint">Компании загружаются сразу. Рекомендации GigaChat запускаются только по кнопке; индикатор на карточках показывает прогресс.</p>
+      {generationRunning && (
+        <p role="status" className="cards-generation-status">
+          <span className="ui-spinner" aria-hidden="true" />
+          GigaChat генерирует рекомендации: {generationProgress.done} из {generationProgress.total}
+          {currentCardName ? ` · сейчас: ${currentCardName}` : ""}
+        </p>
+      )}
+      {generationNotice && (
+        <p role="status" className={`notice ${generationNotice.startsWith("Генерация завершена") ? "notice-warning" : "notice-success"}`}>
+          {generationNotice}
+        </p>
+      )}
       {error && <p role="alert" className="notice notice-error">{error}</p>}
+      {loading && <p role="status" className="field-hint">Загружаю компании…</p>}
       {run && (
         <>
           <p className="field-hint">Срез {run.snapshot_versions[0]?.snapshot_date}, версия {run.snapshot_versions[0]?.version} · компаний: {run.card_count}</p>
@@ -179,7 +372,11 @@ export function EvidenceCardPanel({
             <nav ref={listRef} className="evidence-card-list" aria-label="Компании в выбранном срезе">
               {run.cards.map((card) => (
                 <button className="evidence-card-choice" type="button" key={card.card_id} data-card-id={card.card_id} onClick={() => void openCard(card.card_id)} aria-current={selected?.card_id === card.card_id ? "true" : undefined}>
-                  <strong>{card.display_name}</strong><span>{card.source_client_id}</span>
+                  <span className="card-choice-heading">
+                    <strong>{card.display_name}</strong>
+                    <AiIndicator status={aiStatus(card)} />
+                  </span>
+                  <span>{card.source_client_id}</span>
                   {typeof card.connected_product_count === "number" && (
                     <em className={card.connected_product_count > 0 ? "card-client-badge has-products" : "card-client-badge no-products"}>
                       {card.connected_product_count > 0 ? `Клиент с продуктами: ${card.connected_product_count}` : "Нет подключённых продуктов"}
@@ -209,7 +406,13 @@ export function EvidenceCardPanel({
                   {products.length === 0 && <p className="field-hint">Состояния продуктов не сохранены для этой карточки.</p>}
                 </div>
                 <p className="field-hint">«Нет записи» и «Статус не указан» не означают, что продукт отсутствует у клиента.</p>
-                <CompanyAgentPanel cardId={selected.card_id} initial={selected.card_payload.agent_analysis} />
+                <CompanyAgentPanel
+                  cardId={selected.card_id}
+                  initial={selectedAnalysis}
+                  generating={selectedGenerating}
+                  generationError={generationErrors[selected.card_id] ?? ""}
+                  onRetry={() => retryCard(selected.card_id)}
+                />
                 <details className="card-primary-evidence"><summary>Первичные факты и источники ({selected.card_payload.facts.length})</summary>
                   {selected.card_payload.facts.length ? selected.card_payload.facts.map((fact, index) => (
                     <section className="card-fact" key={`${fact.kind}-${index}`}>
