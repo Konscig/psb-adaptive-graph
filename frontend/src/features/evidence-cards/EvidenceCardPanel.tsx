@@ -76,6 +76,7 @@ export function EvidenceCardPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const requestSeq = useRef(0);
+  const listRef = useRef<HTMLElement | null>(null);
   const filterKey = useMemo(() => JSON.stringify(filters), [filters]);
 
   useEffect(() => {
@@ -110,6 +111,29 @@ export function EvidenceCardPanel({
     if (!focusClientId || !snapshotId) return;
     void generate(focusClientId);
   }, [focusClientId, snapshotId, filterKey]);
+
+  useEffect(() => {
+    if (!selected || !run) return;
+    const list = listRef.current;
+    const button = list?.querySelector<HTMLElement>(`[data-card-id="${selected.card_id}"]`);
+    if (!list || !button) return;
+    const scrollToSelected = () => {
+      const listRect = list.getBoundingClientRect();
+      const buttonRect = button.getBoundingClientRect();
+      const margin = 8;
+      if (listRect.height <= 0) return;
+      if (buttonRect.top < listRect.top + margin) {
+        list.scrollTop -= listRect.top + margin - buttonRect.top;
+      } else if (buttonRect.bottom > listRect.bottom - margin) {
+        list.scrollTop += buttonRect.bottom - listRect.bottom + margin;
+      }
+    };
+    if (typeof requestAnimationFrame === "function") {
+      const frame = requestAnimationFrame(scrollToSelected);
+      return () => cancelAnimationFrame(frame);
+    }
+    scrollToSelected();
+  }, [selected?.card_id, run?.run_id]);
 
   async function openCard(cardId: string) {
     const requestId = ++requestSeq.current;
@@ -152,9 +176,9 @@ export function EvidenceCardPanel({
         <>
           <p className="field-hint">Срез {run.snapshot_versions[0]?.snapshot_date}, версия {run.snapshot_versions[0]?.version} · компаний: {run.card_count}</p>
           <div className="evidence-card-layout">
-            <nav className="evidence-card-list" aria-label="Компании в выбранном срезе">
+            <nav ref={listRef} className="evidence-card-list" aria-label="Компании в выбранном срезе">
               {run.cards.map((card) => (
-                <button className="evidence-card-choice" type="button" key={card.card_id} onClick={() => void openCard(card.card_id)} aria-current={selected?.card_id === card.card_id ? "true" : undefined}>
+                <button className="evidence-card-choice" type="button" key={card.card_id} data-card-id={card.card_id} onClick={() => void openCard(card.card_id)} aria-current={selected?.card_id === card.card_id ? "true" : undefined}>
                   <strong>{card.display_name}</strong><span>{card.source_client_id}</span>
                   {typeof card.connected_product_count === "number" && (
                     <em className={card.connected_product_count > 0 ? "card-client-badge has-products" : "card-client-badge no-products"}>
