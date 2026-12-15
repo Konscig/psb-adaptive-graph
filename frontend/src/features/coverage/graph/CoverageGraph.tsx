@@ -9,69 +9,166 @@ const STATE: Record<ProductState, { title: string; short: string; className: str
   not_observed: { title: "Записи о продукте в срезе нет", short: "Нет записи", className: "not-observed" },
 };
 
-type FilterNode = { id: string; label: string; value: string; match: (client: CoverageNode) => boolean };
+const X = { product: 92, segment: 350, region: 620, company: 890 };
+const R = { product: 52, segment: 34, region: 29, company: 20 };
+const LEAF_ROW = 46;
+const REGION_GAP = 46;
+const SEGMENT_GAP = 30;
+const PRODUCT_GAP = 90;
+const TREE_TOP = 104;
+const TREE_WIDTH = 1190;
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 2;
 
-function filterNodes(graph: CoverageGraphResponse, searchQuery?: string): FilterNode[] {
-  const filters = graph.applied_filters ?? {};
-  const clients = graph.nodes.filter((node) => node.type === "client");
-  const nodes: FilterNode[] = [];
-  const regions = Array.from(new Set(clients.map((client) => client.region || "Не указано"))).sort((left, right) => left.localeCompare(right, "ru-RU"));
-  for (const value of regions) {
-    nodes.push({
-      id: `filter:region:${value}`,
-      label: "Региональный центр",
-      value,
-      match: (client) => (client.region || "Не указано") === value,
-    });
-  }
-  if (regions.length === 0) {
-    const selectedRegions = filters.regional_centers;
-    if (Array.isArray(selectedRegions)) {
-      selectedRegions.forEach((item) => nodes.push({
-        id: `filter:regional_centers:${item}`, label: "Региональный центр", value: String(item),
-        match: () => true,
-      }));
-    }
-  }
-  const addValues = (key: string, title: string) => {
-    const value = filters[key];
-    if (Array.isArray(value)) {
-      value.forEach((item) => nodes.push({
-        id: `filter:${key}:${item}`, label: title, value: String(item), match: () => true,
-      }));
-    }
-  };
-  addValues("segments", "Сегмент");
-  addValues("activity_types", "Вид деятельности");
-  if (typeof filters.is_active === "boolean") {
-    nodes.push({
-      id: "filter:is_active", label: "Активность клиента",
-      value: filters.is_active ? "Активный клиент" : "Не активный клиент", match: () => true,
-    });
-  }
-  if (searchQuery?.trim()) {
-    nodes.push({
-      id: "filter:search", label: "Поиск по компаниям", value: `«${searchQuery.trim()}»`, match: () => true,
-    });
-  }
-  return nodes;
+function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
 }
 
-function ProductCard({ item }: { item: CoverageNode }) {
-  const total = item.total ?? 0;
-  const present = item.present ?? 0;
-  const known = item.known_count ?? 0;
-  const bar = total ? Math.max(0, Math.min(100, (present / total) * 100)) : 0;
-  return (
-    <article className={`g6-product-card ${item.kind === "bank" ? "is-bank" : "is-nbs"}`}>
-      <span className="g6-product-kicker">{item.kind === "bank" ? "БАНКОВСКИЙ ПРОДУКТ" : "НЕБАНКОВСКИЙ ПРОДУКТ"}</span>
-      <strong>{item.label}</strong>
-      <small>{item.category ?? ""}</small>
-      <div className="g6-product-line"><span style={{ width: `${bar}%` }} /></div>
-      <div className="g6-product-counts"><b>{present}</b> подключено <i>·</i> {known} со статусом <i>·</i> {item.not_observed ?? total} без записи</div>
-      <small className="g6-product-total">Из {total} компаний в выборке</small>
-    </article>
-  );
+type TreeNode =
+  | {
+    key: string;
+    kind: "product";
+    x: number;
+    y: number;
+    label: string;
+    sublabel: string;
+    count: number;
+    color: "bank" | "nbs";
+  }
+  | {
+    key: string;
+    kind: "segment";
+    x: number;
+    y: number;
+    label: string;
+    count: number;
+  }
+  | {
+    key: string;
+    kind: "region";
+    x: number;
+    y: number;
+    label: string;
+    count: number;
+  }
+  | {
+    key: string;
+    kind: "company";
+    x: number;
+    y: number;
+    company: CoverageNode;
+  };
+
+type TreeEdge = {
+  key: string;
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  productCode: string;
+  segment?: string;
+  region?: string;
+  companyId?: string;
+};
+
+type TreeLayout = { nodes: TreeNode[]; edges: TreeEdge[]; width: number; height: number };
+
+function buildTreeLayout(graph: CoverageGraphResponse): TreeLayout {
+  const productNodes = graph.nodes.filter((node) => node.type === "product");
+  const clientNodes = graph.nodes.filter((node) => node.type === "client");
+  const nodes: TreeNode[] = [];
+  const edges: TreeEdge[] = [];
+  let cursor = TREE_TOP;
+
+  for (const product of productNodes) {
+    const code = product.code ?? "";
+    const connected = clientNodes.filter((client) => (
+      client.product_states?.some((state) => state.code === code && state.state === "present")
+    ));
+    const productColor: "bank" | "nbs" = product.kind === "bank" ? "bank" : "nbs";
+    if (connected.length === 0) {
+      const y = cursor + R.product;
+      nodes.push({
+        key: `product:${code}`, kind: "product", x: X.product, y, label: product.label, sublabel: `0 из ${product.total ?? clientNodes.length} компаний`,
+        count: 0, color: productColor,
+      });
+      cursor = y + R.product + PRODUCT_GAP;
+      continue;
+    }
+
+    const segmentMap = new Map<string, Map<string, CoverageNode[]>>();
+    for (const client of connected) {
+      const segment = client.segment || "Не указан";
+      const region = client.region || "Не указан";
+      if (!segmentMap.has(segment)) segmentMap.set(segment, new Map());
+      const regionMap = segmentMap.get(segment)!;
+      if (!regionMap.has(region)) regionMap.set(region, []);
+      regionMap.get(region)!.push(client);
+    }
+    const segmentNames = [...segmentMap.keys()].sort((left, right) => left.localeCompare(right, "ru-RU"));
+    const segmentYs: number[] = [];
+
+    for (const segmentName of segmentNames) {
+      const regionMap = segmentMap.get(segmentName)!;
+      const regionNames = [...regionMap.keys()].sort((left, right) => left.localeCompare(right, "ru-RU"));
+      const regionEntries: Array<{ name: string; y: number }> = [];
+      for (const regionName of regionNames) {
+        const companies = regionMap.get(regionName)!.slice().sort((left, right) => left.label.localeCompare(right.label, "ru-RU"));
+        const leafEntries = companies.map((company) => {
+          const y = cursor + LEAF_ROW / 2;
+          cursor += LEAF_ROW;
+          return { company, y };
+        });
+        cursor += REGION_GAP;
+        const regionY = (leafEntries[0].y + leafEntries[leafEntries.length - 1].y) / 2;
+        nodes.push({ key: `region:${code}:${segmentName}:${regionName}`, kind: "region", x: X.region, y: regionY, label: regionName, count: leafEntries.length });
+        for (const leaf of leafEntries) {
+          nodes.push({ key: `company:${code}:${leaf.company.id}`, kind: "company", x: X.company, y: leaf.y, company: leaf.company });
+          edges.push({
+            key: `edge:region:${code}:${segmentName}:${regionName}->${leaf.company.id}`,
+            from: { x: X.region + R.region, y: regionY },
+            to: { x: X.company - R.company, y: leaf.y },
+            productCode: code, segment: segmentName, region: regionName, companyId: leaf.company.id,
+          });
+        }
+        regionEntries.push({ name: regionName, y: regionY });
+      }
+      const segmentY = (regionEntries[0].y + regionEntries[regionEntries.length - 1].y) / 2;
+      const segmentKey = `segment:${code}:${segmentName}`;
+      nodes.push({
+        key: segmentKey, kind: "segment", x: X.segment, y: segmentY, label: segmentName,
+        count: connected.filter((client) => (client.segment || "Не указан") === segmentName).length,
+      });
+      for (const region of regionEntries) {
+        edges.push({
+          key: `edge:${segmentKey}->region:${code}:${segmentName}:${region.name}`,
+          from: { x: X.segment + R.segment, y: segmentY },
+          to: { x: X.region - R.region, y: region.y },
+          productCode: code, segment: segmentName, region: region.name,
+        });
+      }
+      segmentYs.push(segmentY);
+      cursor += SEGMENT_GAP;
+    }
+
+    const productY = (segmentYs[0] + segmentYs[segmentYs.length - 1]) / 2;
+    const productKey = `product:${code}`;
+    nodes.push({
+      key: productKey, kind: "product", x: X.product, y: productY, label: product.label,
+      sublabel: `${connected.length} из ${product.total ?? clientNodes.length} компаний`,
+      count: connected.length, color: productColor,
+    });
+    for (const segmentName of segmentNames) {
+      const segment = nodes.find((node) => node.key === `segment:${code}:${segmentName}`);
+      if (!segment) continue;
+      edges.push({
+        key: `edge:${productKey}->segment:${code}:${segmentName}`,
+        from: { x: X.product + R.product, y: productY },
+        to: { x: X.segment - R.segment, y: segment.y },
+        productCode: code, segment: segmentName,
+      });
+    }
+    cursor += PRODUCT_GAP;
+  }
+  return { nodes, edges, width: TREE_WIDTH, height: Math.max(cursor + 20, 380) };
 }
 
 function StateChip({ state }: { state: ProductStateSummary }) {
@@ -81,54 +178,6 @@ function StateChip({ state }: { state: ProductStateSummary }) {
       <i /><b>{state.name}</b><em>{marker.short}</em>
     </span>
   );
-}
-
-const CLIENT_COLUMNS = 2;
-const CLIENT_X = [780, 1240];
-const CLIENT_TOP = 132;
-const LEFT_X = 170;
-
-function graphLayout(graph: CoverageGraphResponse, filters: FilterNode[], expandedClient: string | null) {
-  const products = graph.nodes.filter((node) => node.type === "product");
-  const clients = graph.nodes.filter((node) => node.type === "client");
-  const positions = new Map<string, { x: number; y: number }>();
-  const filterStep = 88;
-  filters.forEach((item, index) => {
-    positions.set(item.id, { x: LEFT_X, y: 92 + index * filterStep });
-  });
-  const filtersBottom = filters.length ? 92 + (filters.length - 1) * filterStep + 37 : 70;
-  const productsTop = Math.max(142, filtersBottom + 36 + 73);
-  products.forEach((product, index) => {
-    positions.set(product.id, { x: LEFT_X, y: productsTop + index * 172 });
-  });
-  let rowTop = CLIENT_TOP;
-  const rowCount = Math.ceil(clients.length / CLIENT_COLUMNS);
-  for (let row = 0; row < rowCount; row += 1) {
-    const rowClients = clients.slice(row * CLIENT_COLUMNS, (row + 1) * CLIENT_COLUMNS);
-    const expanded = rowClients.some((client) => client.id === expandedClient);
-    const rowHeight = expanded ? 470 : 206;
-    rowClients.forEach((client, column) => {
-      positions.set(client.id, { x: CLIENT_X[column], y: rowTop + rowHeight / 2 });
-    });
-    rowTop += rowHeight;
-  }
-  const leftHeight = productsTop + Math.max(0, products.length - 1) * 172 + (products.length ? 146 : 0);
-  return {
-    positions,
-    width: 1470,
-    height: Math.max(420, rowTop + 30, leftHeight + 30),
-  };
-}
-
-function clientNodeSize(expanded: boolean): [number, number] {
-  return expanded ? [430, 444] : [380, 186];
-}
-
-const MIN_ZOOM = 0.4;
-const MAX_ZOOM = 2;
-
-function clampZoom(value: number): number {
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
 }
 
 export function CoverageGraph({
@@ -147,24 +196,38 @@ export function CoverageGraph({
   onOpenCompany?: (sourceClientId: string) => void;
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const [expandedClient, setExpandedClient] = useState<string | null>(null);
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
   const [panning, setPanning] = useState(false);
   const dragState = useRef<{ pointerId: number; x: number; y: number; scrollLeft: number; scrollTop: number; moved: boolean } | null>(null);
   const draggedRef = useRef(false);
-  const filters = useMemo(() => filterNodes(graph, searchQuery), [graph, searchQuery]);
-  const layout = useMemo(() => graphLayout(graph, filters, expandedClient), [graph, filters, expandedClient]);
+  const layout = useMemo(() => buildTreeLayout(graph), [graph]);
   const clients = graph.nodes.filter((node) => node.type === "client");
   const products = graph.nodes.filter((node) => node.type === "product");
-  const filterEdges = filters.flatMap((item) => clients.filter(item.match).map((client) => ({
-    source: client.id, target: item.id, type: "filter_edge", state: undefined,
-  })));
-  const visibleEdges = [...filterEdges, ...graph.edges.filter((edge) => (
-    edge.state === "present"
-    || edge.source === expandedClient
-    || edge.target === expandedClient
-  ))];
+  const selectedClient = clients.find((client) => client.id === selectedClientId) ?? null;
+  const productColors = useMemo(() => {
+    const colors = new Map<string, "bank" | "nbs">();
+    products.forEach((product) => colors.set(product.code ?? "", product.kind === "bank" ? "bank" : "nbs"));
+    return colors;
+  }, [products]);
+
+  const highlightedEdgeKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (!selectedClient) return keys;
+    const presentCodes = new Set(
+      (selectedClient.product_states ?? []).filter((state) => state.state === "present").map((state) => state.code),
+    );
+    const segment = selectedClient.segment || "Не указан";
+    const region = selectedClient.region || "Не указан";
+    for (const edge of layout.edges) {
+      if (!presentCodes.has(edge.productCode)) continue;
+      if (edge.companyId === selectedClient.id) keys.add(edge.key);
+      else if (edge.companyId === undefined && edge.region === region && edge.segment === segment) keys.add(edge.key);
+      else if (edge.companyId === undefined && edge.region === undefined && edge.segment === segment) keys.add(edge.key);
+    }
+    return keys;
+  }, [layout.edges, selectedClient]);
 
   const applyZoom = useCallback((nextZoom: number, anchor?: { clientX: number; clientY: number }) => {
     const viewport = viewportRef.current;
@@ -191,13 +254,9 @@ export function CoverageGraph({
   const fitWidth = useCallback(() => {
     const viewport = viewportRef.current;
     if (!viewport || viewport.clientWidth <= 0) return;
-    const target = clampZoom((viewport.clientWidth - 2) / layout.width);
-    applyZoom(target, undefined);
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => { viewport.scrollLeft = 0; });
-    } else {
-      viewport.scrollLeft = 0;
-    }
+    applyZoom((viewport.clientWidth - 2) / layout.width);
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => { viewport.scrollLeft = 0; });
+    else viewport.scrollLeft = 0;
   }, [applyZoom, layout.width]);
 
   useEffect(() => {
@@ -210,16 +269,10 @@ export function CoverageGraph({
     }
     viewport.addEventListener("wheel", handleWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", handleWheel);
-  }, [applyZoom, products.length, clients.length]);
-
-  function toggleClient(client: CoverageNode) {
-    setExpandedClient((current) => current === client.id ? null : client.id);
-  }
+  }, [applyZoom, layout.width, layout.height]);
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    const target = event.target as Element;
-    if (target.closest("button, a, input, select, textarea")) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     draggedRef.current = false;
@@ -262,18 +315,20 @@ export function CoverageGraph({
     event.stopPropagation();
   }
 
+  const hasCompanies = layout.nodes.some((node) => node.kind === "company");
+  const exactQuery = searchQuery.trim();
+
   return (
-    <section className={`coverage-graph-panel${compact ? " is-compact" : ""}`} aria-label="Интерактивный граф состояния продуктов компаний">
+    <section className={`coverage-graph-panel${compact ? " is-compact" : ""}`} aria-label="Интерактивное дерево связей продуктов и компаний">
       <div className="graph-toolbar">
         <div className="graph-toolbar-main">
           <div className="graph-guide">
-            {filters.length > 0 ? "Фильтры и продукты слева" : "Продукты слева"} <span className="graph-guide-arrow">→</span> компании справа
+            Дерево связей: <strong>продукты</strong> → <strong>сегменты</strong> → <strong>региональные центры</strong> → <strong>компании</strong>
           </div>
           <div className="graph-legend">
-            <span><i className="legend-present" /> Подключён</span>
-            <span><i className="legend-absent" /> Не подключён / отключён</span>
-            <span><i className="legend-unknown" /> Статус не указан</span>
-            <span><i className="legend-no-data" /> Нет записи</span>
+            <span><i className="legend-bank" /> Банковский продукт</span>
+            <span><i className="legend-nbs" /> Небанковский продукт</span>
+            <span><i className="legend-present" /> Подключённый продукт</span>
           </div>
         </div>
         <div className="graph-viewport-controls" aria-label="Управление масштабом графа">
@@ -284,144 +339,159 @@ export function CoverageGraph({
             <button type="button" onClick={() => applyZoom(1)}>100%</button>
             <button type="button" onClick={fitWidth}>По ширине</button>
           </div>
-          <button type="button" onClick={() => { viewportRef.current?.scrollTo({ top: 0, left: 0, behavior: "smooth" }); }}>К началу графа</button>
-          <small>Колесо — прокрутка · Ctrl/⌘ + колесо — масштаб · перетаскивание мышью — сдвиг графа</small>
+          <button type="button" onClick={() => { viewportRef.current?.scrollTo({ top: 0, left: 0, behavior: "smooth" }); }}>К началу</button>
+          <small>Колесо — прокрутка · Ctrl/⌘ + колесо — масштаб · перетаскивание — сдвиг</small>
         </div>
       </div>
-      {graph.aggregated && <p className="notice notice-warning">В выборке много компаний, поэтому показаны карточки продуктов и точные сводные числа. Уточните фильтры, чтобы открыть отдельные компании.</p>}
+
+      {selectedClient && (
+        <div className="graph-tree-detail" role="region" aria-label="Сведения о выбранной компании">
+          <div className="graph-tree-detail-main">
+            <div>
+              <p className="eyebrow">{selectedClient.source_client_id}{selectedClient.inn ? ` · ИНН ${selectedClient.inn}` : ""}</p>
+              <strong className="graph-tree-detail-name">{selectedClient.label}</strong>
+              <span className="graph-tree-detail-meta">
+                {selectedClient.region || "Регион не указан"} · {selectedClient.segment || "Сегмент не указан"} · {selectedClient.activity_type || "Вид деятельности не указан"}
+                {selectedClient.employee_count != null ? ` · ${selectedClient.employee_count} сотрудников` : ""}
+              </span>
+            </div>
+            {onOpenCompany && selectedClient.source_client_id && (
+              <button
+                type="button"
+                className="button button-primary g6-open-card"
+                onClick={() => onOpenCompany(selectedClient.source_client_id!)}
+              >
+                Открыть карточку компании →
+              </button>
+            )}
+          </div>
+          {selectedClient.product_states && selectedClient.product_states.length > 0 && (
+            <div className="g6-company-states">
+              {selectedClient.product_states.map((state) => <StateChip key={state.code} state={state} />)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {graph.aggregated && <p className="notice notice-warning">В выборке много компаний, поэтому показаны только продукты и сводные числа. Уточните фильтры, чтобы открыть дерево компаний.</p>}
       {products.length === 0 && clients.length === 0 ? (
-        <p className="empty-state">По текущим фильтрам компании и продукты не найдены.</p>
+        <p className="empty-state">По текущим фильтрам продукты и компании не найдены.</p>
       ) : (
         <div
           ref={viewportRef}
-          className={`coverage-g6-viewport${panning ? " is-panning" : ""}`}
+          className={`coverage-g6-viewport graph-tree-viewport${panning ? " is-panning" : ""}`}
           style={{ height: compact ? 350 : 680 }}
-          aria-label="Прокручиваемая область графа"
+          aria-label="Прокручиваемая область дерева"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onClickCapture={handleClickCapture}
         >
-          {clients.length === 0 && searchQuery?.trim() && (
-            <p className="graph-search-empty">По запросу «{searchQuery.trim()}» компании не найдены. Измените поиск или сбросьте фильтры.</p>
+          {!hasCompanies && (
+            <p className="graph-search-empty graph-tree-empty">
+              {exactQuery
+                ? `По запросу «${exactQuery}» нет компаний с подключённым выбранным продуктом.`
+                : "По текущим фильтрам нет компаний с подключённым выбранным продуктом. Проверьте продукты или сбросьте фильтры."}
+            </p>
           )}
           <div className="coverage-g6-zoom-shell" style={{ width: layout.width * zoom, height: layout.height * zoom }}>
-          <div className="coverage-g6-canvas" style={{ width: layout.width, height: layout.height, transform: `scale(${zoom})`, transformOrigin: "top left" }} aria-label="Граф выбранных продуктов и компаний">
-            <svg className="coverage-graph-links" width={layout.width} height={layout.height} aria-hidden="true">
-              {visibleEdges.map((edge, index) => {
-                const start = layout.positions.get(edge.target);
-                const end = layout.positions.get(edge.source);
-                if (!start || !end) return null;
-                const isFilterEdge = edge.target.startsWith("filter:") || edge.source.startsWith("filter:") || edge.type === "filter_edge";
-                const x1 = start.x + (isFilterEdge ? 125 : 130);
-                const sourceNode = graph.nodes.find((node) => node.id === edge.source);
-                const x2 = end.x - (sourceNode ? Math.min(190, (sourceNode.type === "client" ? clientNodeSize(edge.source === expandedClient)[0] : 260) / 2) : 130);
-                const bend = Math.max(70, (x2 - x1) / 2);
+            <div
+              className="coverage-g6-canvas graph-tree-canvas"
+              style={{ width: layout.width, height: layout.height, transform: `scale(${zoom})`, transformOrigin: "top left" }}
+              aria-label="Дерево выбранных продуктов, сегментов, региональных центров и компаний"
+            >
+              <div className="g6-tree-column-title" style={{ left: X.product }}>ПРОДУКТЫ</div>
+              <div className="g6-tree-column-title" style={{ left: X.segment }}>СЕГМЕНТЫ</div>
+              <div className="g6-tree-column-title" style={{ left: X.region }}>РЕГИОНАЛЬНЫЕ ЦЕНТРЫ</div>
+              <div className="g6-tree-column-title" style={{ left: X.company }}>КОМПАНИИ</div>
+
+              <svg className="coverage-graph-links" width={layout.width} height={layout.height} aria-hidden="true">
+                {layout.edges.map((edge) => {
+                  const highlighted = highlightedEdgeKeys.has(edge.key);
+                  const color = highlighted ? "#1f8760" : productColors.get(edge.productCode) === "bank" ? "#7ea8cf" : "#a291cb";
+                  const gap = Math.max(36, (edge.to.x - edge.from.x) * 0.45);
+                  return (
+                    <path
+                      key={edge.key}
+                      d={`M ${edge.from.x} ${edge.from.y} C ${edge.from.x + gap} ${edge.from.y}, ${edge.to.x - gap} ${edge.to.y}, ${edge.to.x} ${edge.to.y}`}
+                      stroke={color}
+                      strokeWidth={highlighted ? 2.2 : 1.4}
+                      opacity={highlighted ? 0.95 : selectedClient ? 0.32 : 0.58}
+                      fill="none"
+                    />
+                  );
+                })}
+              </svg>
+
+              {layout.nodes.map((node) => {
+                if (node.kind === "company") {
+                  const company = node.company;
+                  const highlighted = highlightedClientId === company.source_client_id || selectedClientId === company.id;
+                  const initials = (company.label || "К").replace(/[«"']/g, "").trim().slice(0, 1).toLocaleUpperCase("ru-RU");
+                  return (
+                    <button
+                      key={node.key}
+                      type="button"
+                      className={`g6-tree-leaf${highlighted ? " is-highlighted" : ""}${selectedClientId === company.id ? " is-selected" : ""}`}
+                      style={{ left: node.x - R.company, top: node.y - R.company, height: R.company * 2 }}
+                      onClick={() => setSelectedClientId((current) => current === company.id ? null : company.id)}
+                      aria-pressed={selectedClientId === company.id}
+                      aria-label={`${company.label}: показать сведения`}
+                    >
+                      <span className="g6-tree-circle g6-tree-company-circle" style={{ width: R.company * 2, height: R.company * 2 }}>{initials}</span>
+                      <span className="g6-tree-leaf-label">
+                        <strong title={company.label}>{company.label}</strong>
+                        <small>{company.source_client_id}</small>
+                      </span>
+                    </button>
+                  );
+                }
+                if (node.kind === "product") {
+                  return (
+                    <div key={node.key} className={`g6-tree-static-node is-product is-${node.color}`} style={{ left: node.x, top: node.y }}>
+                      <span className="g6-tree-circle g6-tree-product-circle" style={{ width: R.product * 2, height: R.product * 2 }}>
+                        <b>{node.count}</b>
+                        <small>компаний</small>
+                      </span>
+                      <span className="g6-tree-label is-below is-product-label">
+                        <strong title={node.label}>{node.label}</strong>
+                        <small>{node.sublabel}</small>
+                      </span>
+                    </div>
+                  );
+                }
+                if (node.kind === "segment") {
+                  return (
+                    <div key={node.key} className="g6-tree-static-node is-segment" style={{ left: node.x, top: node.y }}>
+                      <span className="g6-tree-circle g6-tree-segment-circle" style={{ width: R.segment * 2, height: R.segment * 2 }}>
+                        <b>{node.label}</b>
+                        <small>{node.count} комп.</small>
+                      </span>
+                    </div>
+                  );
+                }
                 return (
-                  <path
-                    key={`${edge.source}-${edge.target}-${index}`}
-                    d={`M ${x1} ${start.y} C ${x1 + bend} ${start.y}, ${x2 - bend} ${end.y}, ${x2} ${end.y}`}
-                    stroke={isFilterEdge ? "#5f87b3" : edge.state === "present" ? "#2e9b75" : "#b8a271"}
-                    strokeDasharray={isFilterEdge ? "4 4" : undefined}
-                    strokeWidth={isFilterEdge ? 1 : edge.state === "present" ? 1.5 : 1}
-                    opacity={isFilterEdge ? 0.3 : edge.state === "present" ? 0.28 : 0.18}
-                    fill="none"
-                  />
+                  <div key={node.key} className="g6-tree-static-node is-region" style={{ left: node.x, top: node.y }}>
+                    <span className="g6-tree-circle g6-tree-region-circle" style={{ width: R.region * 2, height: R.region * 2 }}>
+                      <b>{node.count}</b>
+                      <small>комп.</small>
+                    </span>
+                    <span className="g6-tree-label is-below is-region-label">
+                      <strong title={node.label}>{node.label}</strong>
+                    </span>
+                  </div>
                 );
               })}
-            </svg>
-            {filters.map((item) => {
-              const position = layout.positions.get(item.id);
-              if (!position) return null;
-              return (
-                <div key={item.id} className="coverage-positioned-node g6-filter-node" style={{ left: position.x - 125, top: position.y - 37, width: 250, height: 74 }}>
-                  <span>{item.label}</span>
-                  <strong title={item.value}>{item.value}</strong>
-                </div>
-              );
-            })}
-            {products.map((item) => {
-              const position = layout.positions.get(item.id);
-              if (!position) return null;
-              const style = { left: position.x - 130, top: position.y - 73, width: 260, height: 146 };
-              return <div key={item.id} className="coverage-positioned-node" style={style}><ProductCard item={item} /></div>;
-            })}
-            {clients.map((item) => {
-              const position = layout.positions.get(item.id);
-              if (!position) return null;
-              const expanded = item.id === expandedClient;
-              const [width, height] = clientNodeSize(expanded);
-              const productStates = item.product_states ?? [];
-              const chips = expanded ? productStates : productStates.slice(0, 3);
-              const highlighted = item.source_client_id === highlightedClientId;
-              const connected = item.connected_product_count ?? productStates.filter((state) => state.state === "present").length;
-              const facts = [
-                ["Региональный центр", item.region], ["Сегмент", item.segment], ["Город", item.city],
-                ["Вид деятельности", item.activity_type], ["Сотрудники", item.employee_count],
-                ["Активность", item.is_active == null ? "Не указана" : item.is_active ? "Активный клиент" : "Не активный клиент"],
-              ];
-              return (
-                <div
-                  key={item.id}
-                  className="coverage-positioned-node is-company"
-                  style={{ left: position.x - width / 2, top: position.y - height / 2, width, height }}
-                >
-                  <article
-                    className={`g6-company-card${expanded ? " is-expanded" : ""}${highlighted ? " is-highlighted" : ""}${connected > 0 ? " has-products" : " no-products"}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={expanded}
-                    aria-label={`${item.label}: ${expanded ? "свернуть" : "раскрыть"} карточку`}
-                    onClick={() => toggleClient(item)}
-                    onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleClient(item); } }}
-                  >
-                    <div className="g6-company-heading">
-                      <span className="g6-company-icon">{(item.label || "К").slice(0, 1).toLocaleUpperCase("ru-RU")}</span>
-                      <div>
-                        <strong title={item.label}>{item.label}</strong>
-                        <small>{item.source_client_id ?? ""}{item.inn ? ` · ИНН ${item.inn}` : ""}</small>
-                      </div>
-                      <span className="g6-company-chevron">{expanded ? "−" : "+"}</span>
-                    </div>
-                    <div className="g6-company-location">{item.region || "Регион не указан"} <i>·</i> {item.segment || "сегмент не указан"}</div>
-                    <div className="g6-company-states">
-                      {chips.map((state) => <StateChip key={state.code} state={state} />)}
-                      {!expanded && productStates.length > chips.length ? <span className="g6-state-more">+{productStates.length - chips.length} ещё</span> : null}
-                    </div>
-                    {expanded ? (
-                      <div className="g6-company-expanded">
-                        <dl>
-                          {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value === null || value === undefined || value === "" ? "Не указано" : String(value)}</dd></div>)}
-                        </dl>
-                        <h4>Состояния выбранных продуктов</h4>
-                        <div className="g6-company-states-scroll"><div className="g6-company-states is-full">{productStates.map((state) => <StateChip key={state.code} state={state} />)}{productStates.length === 0 && <span className="g6-no-data">Продукты не выбраны</span>}</div></div>
-                        <p>Показано по выбранному срезу. Отсутствие записи не означает отсутствие продукта.</p>
-                        {onOpenCompany && item.source_client_id && (
-                          <button
-                            type="button"
-                            className="button button-primary g6-open-card"
-                            onClick={(event) => { event.stopPropagation(); onOpenCompany(item.source_client_id!); }}
-                          >
-                            Открыть карточку компании →
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <small className="g6-company-open-hint">{connected > 0 ? `Клиент с продуктами: ${connected} · ` : "Нет подключённых продуктов · "}Нажмите, чтобы раскрыть данные</small>
-                    )}
-                  </article>
-                </div>
-              );
-            })}
-            {clients.length === 0 && products.length > 0 && !searchQuery?.trim() && (
-              <p className="graph-search-empty">В выбранной выборке нет компаний.</p>
-            )}
-          </div>
+            </div>
           </div>
         </div>
       )}
-      <p className="graph-footnote">Прокручивайте поле по вертикали и горизонтали. Компании с подключёнными продуктами показаны первыми, компании без продуктов — в конце. Нажмите на компанию, чтобы раскрыть профиль и открыть её карточку.</p>
+      <p className="graph-footnote">
+        В дереве показаны компании с подключённым выбранным продуктом; компания с несколькими выбранными продуктами встречается в нескольких ветках.
+        Состояния «не подключён», «отключён», «нет записи» и «статус не указан» смотрите в портфеле и карточках компаний.
+        Нажмите на компанию, чтобы увидеть её сведения и открыть карточку.
+      </p>
     </section>
   );
 }

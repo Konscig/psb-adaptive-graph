@@ -371,7 +371,7 @@ export function CoverageDashboard({
 
       {section === "graph" && graph && (
         <section className="full-graph-view" aria-labelledby="graph-view-title">
-          <div className="section-heading compact-heading"><div><p className="eyebrow">Связи по выбранным продуктам</p><h2 id="graph-view-title">Компании в срезе</h2></div><span className="field-hint">Узлы фильтров и поиска слева · нажмите компанию, чтобы раскрыть профиль и перейти в карточку</span></div>
+          <div className="section-heading compact-heading"><div><p className="eyebrow">Связи по выбранным продуктам</p><h2 id="graph-view-title">Дерево компаний по продуктам</h2></div><span className="field-hint">Продукты → сегменты → региональные центры → компании · нажмите компанию, чтобы открыть сведения и карточку</span></div>
           <CoverageGraph graph={graph} highlightedClientId={highlightedClientId} selectedGroup="" onSelectGroup={() => undefined} searchQuery={search} onOpenCompany={openCompany} />
         </section>
       )}
