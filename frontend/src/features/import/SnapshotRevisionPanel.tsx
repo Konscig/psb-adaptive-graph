@@ -28,7 +28,13 @@ function formatTimestamp(value: string | null) {
   return value ? new Date(value).toLocaleString("ru-RU") : "не указано";
 }
 
-export function SnapshotRevisionPanel({ onSnapshotCreated }: { onSnapshotCreated?: (snapshot: Snapshot) => void } = {}) {
+export function SnapshotRevisionPanel({
+  onSnapshotCreated,
+  showHistory = true,
+}: {
+  onSnapshotCreated?: (snapshot: Snapshot) => void;
+  showHistory?: boolean;
+} = {}) {
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [changes, setChanges] = useState<EditableChange[]>([
@@ -200,7 +206,7 @@ export function SnapshotRevisionPanel({ onSnapshotCreated }: { onSnapshotCreated
       {error && <p className="notice notice-error" role="alert">{error}</p>}
       {message && <p className="notice notice-success" role="status">{message}</p>}
 
-      {snapshots.length > 0 && (
+      {showHistory && snapshots.length > 0 && (
         <div className="history-list" aria-label="История версий срезов">
           <h3>История версий</h3>
           {snapshots.map((snapshot) => (

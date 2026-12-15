@@ -399,7 +399,7 @@ export function CoverageDashboard({
           }}
         />
       )}
-      {section === "import" && role === "administrator" && <><ImportWorkflow onSnapshotCreated={onSnapshotCreated} /><SnapshotDeltaPanel onSnapshotCreated={onSnapshotCreated} /><SnapshotRevisionPanel onSnapshotCreated={onSnapshotCreated} /></>}
+      {section === "import" && role === "administrator" && <><ImportWorkflow onSnapshotCreated={onSnapshotCreated} /><SnapshotDeltaPanel onSnapshotCreated={onSnapshotCreated} /><SnapshotRevisionPanel onSnapshotCreated={onSnapshotCreated} showHistory={false} /></>}
       {section === "export" && selectedSnapshotId && graph && selectedProducts.length > 0 && <ExportDialog snapshotId={selectedSnapshotId} snapshotDate={selectedSnapshot?.snapshot_date} filters={cardFilters} filterSummary={activeFilterSummary} filtersHash={graph.filters_hash} groupBy="regional_center" level="clients" includeContext={false} highlightedClientId={highlightedClientId} role={role} />}
     </section>
   );
