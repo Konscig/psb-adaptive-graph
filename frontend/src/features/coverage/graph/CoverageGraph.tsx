@@ -206,6 +206,14 @@ export function CoverageGraph({
   const clients = graph.nodes.filter((node) => node.type === "client");
   const products = graph.nodes.filter((node) => node.type === "product");
   const selectedClient = clients.find((client) => client.id === selectedClientId) ?? null;
+  useEffect(() => {
+    if (!selectedClient) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setSelectedClientId(null);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedClient]);
   const productColors = useMemo(() => {
     const colors = new Map<string, "bank" | "nbs">();
     products.forEach((product) => colors.set(product.code ?? "", product.kind === "bank" ? "bank" : "nbs"));
@@ -344,35 +352,6 @@ export function CoverageGraph({
         </div>
       </div>
 
-      {selectedClient && (
-        <div className="graph-tree-detail" role="region" aria-label="Сведения о выбранной компании">
-          <div className="graph-tree-detail-main">
-            <div>
-              <p className="eyebrow">{selectedClient.source_client_id}{selectedClient.inn ? ` · ИНН ${selectedClient.inn}` : ""}</p>
-              <strong className="graph-tree-detail-name">{selectedClient.label}</strong>
-              <span className="graph-tree-detail-meta">
-                {selectedClient.region || "Регион не указан"} · {selectedClient.segment || "Сегмент не указан"} · {selectedClient.activity_type || "Вид деятельности не указан"}
-                {selectedClient.employee_count != null ? ` · ${selectedClient.employee_count} сотрудников` : ""}
-              </span>
-            </div>
-            {onOpenCompany && selectedClient.source_client_id && (
-              <button
-                type="button"
-                className="button button-primary g6-open-card"
-                onClick={() => onOpenCompany(selectedClient.source_client_id!)}
-              >
-                Открыть карточку компании →
-              </button>
-            )}
-          </div>
-          {selectedClient.product_states && selectedClient.product_states.length > 0 && (
-            <div className="g6-company-states">
-              {selectedClient.product_states.map((state) => <StateChip key={state.code} state={state} />)}
-            </div>
-          )}
-        </div>
-      )}
-
       {graph.aggregated && <p className="notice notice-warning">В выборке много компаний, поэтому показаны только продукты и сводные числа. Уточните фильтры, чтобы открыть дерево компаний.</p>}
       {products.length === 0 && clients.length === 0 ? (
         <p className="empty-state">По текущим фильтрам продукты и компании не найдены.</p>
@@ -435,9 +414,10 @@ export function CoverageGraph({
                       type="button"
                       className={`g6-tree-leaf${highlighted ? " is-highlighted" : ""}${selectedClientId === company.id ? " is-selected" : ""}`}
                       style={{ left: node.x - R.company, top: node.y - R.company, height: R.company * 2 }}
-                      onClick={() => setSelectedClientId((current) => current === company.id ? null : company.id)}
+                      onClick={() => setSelectedClientId(company.id)}
+                      aria-haspopup="dialog"
                       aria-pressed={selectedClientId === company.id}
-                      aria-label={`${company.label}: показать сведения`}
+                      aria-label={`${company.label}: открыть сведения`}
                     >
                       <span className="g6-tree-circle g6-tree-company-circle" style={{ width: R.company * 2, height: R.company * 2 }}>{initials}</span>
                       <span className="g6-tree-leaf-label">
@@ -490,8 +470,74 @@ export function CoverageGraph({
       <p className="graph-footnote">
         В дереве показаны компании с подключённым выбранным продуктом; компания с несколькими выбранными продуктами встречается в нескольких ветках.
         Состояния «не подключён», «отключён», «нет записи» и «статус не указан» смотрите в портфеле и карточках компаний.
-        Нажмите на компанию, чтобы увидеть её сведения и открыть карточку.
+        Нажмите на компанию, чтобы открыть её сведения в отдельном окне.
       </p>
+
+      {selectedClient && (
+        <div
+          className="graph-tree-modal-backdrop"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedClientId(null); }}
+        >
+          <section
+            className="graph-tree-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="graph-tree-modal-title"
+          >
+            <header>
+              <div>
+                <p className="eyebrow">
+                  {selectedClient.source_client_id}{selectedClient.inn ? ` · ИНН ${selectedClient.inn}` : ""}
+                </p>
+                <h3 id="graph-tree-modal-title">{selectedClient.label}</h3>
+              </div>
+              <button
+                type="button"
+                className="graph-tree-modal-close"
+                onClick={() => setSelectedClientId(null)}
+                aria-label="Закрыть сведения о компании"
+              >
+                ×
+              </button>
+            </header>
+            <dl className="graph-tree-modal-facts">
+              <div><dt>Региональный центр</dt><dd>{selectedClient.region || "Не указан"}</dd></div>
+              <div><dt>Сегмент</dt><dd>{selectedClient.segment || "Не указан"}</dd></div>
+              <div><dt>Город</dt><dd>{selectedClient.city || "Не указан"}</dd></div>
+              <div><dt>Вид деятельности</dt><dd>{selectedClient.activity_type || "Не указан"}</dd></div>
+              <div><dt>Численность</dt><dd>{selectedClient.employee_count != null ? `${selectedClient.employee_count} сотрудников` : "Не указана"}</dd></div>
+              <div>
+                <dt>Активность</dt>
+                <dd>{selectedClient.is_active == null ? "Не указана" : selectedClient.is_active ? "Активный клиент" : "Не активный клиент"}</dd>
+              </div>
+            </dl>
+            <div className="graph-tree-modal-products">
+              <h4>Продукты в выбранном срезе</h4>
+              {selectedClient.product_states && selectedClient.product_states.length > 0 ? (
+                <div className="g6-company-states">
+                  {selectedClient.product_states.map((state) => <StateChip key={state.code} state={state} />)}
+                </div>
+              ) : (
+                <p className="field-hint">Состояния продуктов для этой компании не записаны.</p>
+              )}
+            </div>
+            <footer>
+              <button type="button" className="button button-secondary" onClick={() => setSelectedClientId(null)}>
+                Закрыть
+              </button>
+              {onOpenCompany && selectedClient.source_client_id && (
+                <button
+                  type="button"
+                  className="button button-primary g6-open-card"
+                  onClick={() => onOpenCompany(selectedClient.source_client_id!)}
+                >
+                  Открыть карточку компании →
+                </button>
+              )}
+            </footer>
+          </section>
+        </div>
+      )}
     </section>
   );
 }

@@ -53,11 +53,15 @@ it("builds a product → segment → region → company tree and opens a company
   expect(screen.getAllByText("Приволжский").length).toBeGreaterThan(0);
   expect(screen.getByText("СБ")).toBeInTheDocument();
   expect(screen.getByText("КБ")).toBeInTheDocument();
-  const leaf = screen.getByRole("button", { name: /ООО Демо Два: показать сведения/ });
+  const leaf = screen.getByRole("button", { name: /ООО Демо Два: открыть сведения/ });
   fireEvent.click(leaf);
-  const detail = screen.getByRole("region", { name: "Сведения о выбранной компании" });
-  expect(within(detail).getByText("ООО Демо Два")).toBeInTheDocument();
-  fireEvent.click(within(detail).getByRole("button", { name: "Открыть карточку компании →" }));
+  const dialog = screen.getByRole("dialog", { name: "ООО Демо Два" });
+  expect(within(dialog).getByText("DEMO-002 · ИНН DEMO-0000000018")).toBeInTheDocument();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.click(leaf);
+  const reopened = screen.getByRole("dialog", { name: "ООО Демо Два" });
+  fireEvent.click(within(reopened).getByRole("button", { name: "Открыть карточку компании →" }));
   expect(onOpenCompany).toHaveBeenCalledWith("DEMO-002");
 });
 
@@ -71,7 +75,7 @@ it("shows only connected companies and explains when none match", () => {
     edges: [],
   };
   render(<CoverageGraph graph={noConnections} highlightedClientId={null} searchQuery="демо" />);
-  expect(screen.queryByRole("button", { name: /показать сведения/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /открыть сведения/ })).not.toBeInTheDocument();
   expect(screen.getByText(/нет компаний с подключённым выбранным продуктом/i)).toBeInTheDocument();
 });
 
