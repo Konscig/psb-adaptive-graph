@@ -48,3 +48,23 @@ class SnapshotRevisionRequest(StrictRequestModel):
     expected_source_version: int = Field(ge=1)
     changes: list[RevisionChange] = Field(min_length=1, max_length=500)
     demo_role: Literal["administrator", "analysis"] = "administrator"
+
+
+class SnapshotDeltaPreviewRequest(StrictRequestModel):
+    preview_id: UUID
+
+
+class SnapshotDeltaConfirmRequest(StrictRequestModel):
+    preview_id: UUID
+    expected_source_version: int = Field(ge=1)
+    column_mapping: dict[str, str] = Field(default_factory=dict)
+    snapshot_date: date | None = None
+    accepted_warnings: list[str] = Field(default_factory=list)
+    demo_role: Literal["administrator", "analysis"] = "administrator"
+
+    @field_validator("column_mapping")
+    @classmethod
+    def validate_mapping_size(cls, value: dict[str, str]) -> dict[str, str]:
+        if len(value) > 40:
+            raise ValueError("At most 40 mapped columns are supported")
+        return value

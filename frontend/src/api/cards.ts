@@ -60,6 +60,8 @@ export type EvidenceCard = {
   run_id?: string;
   card_status: CardStatus;
   product_state: ProductState;
+  connected_product_count?: number;
+  is_active?: boolean;
   card_payload: {
     snapshot_date: string;
     snapshot_version: number;

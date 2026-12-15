@@ -434,6 +434,18 @@ def _serialize_run(
             product_state = client["product_states"].get(
                 selection.applied_filters.get("product_codes", ["NBS-DMS"])[0], {}
             ).get("state", "not_observed")
+        if client is None:
+            connected_count = sum(
+                1 for state in (card.card_payload.get("products") or [])
+                if state.get("state") == "present"
+            )
+            active_flag = bool((card.card_payload.get("profile") or {}).get("is_active"))
+        else:
+            connected_count = sum(
+                1 for state in (client.get("product_states") or {}).values()
+                if state.get("state") == "present"
+            )
+            active_flag = bool(client.get("is_active"))
         summaries.append(
             {
                 "card_id": str(card.card_id),
@@ -442,9 +454,19 @@ def _serialize_run(
                 "display_name": display_name,
                 "product_state": product_state,
                 "card_status": card.card_status,
+                "connected_product_count": connected_count,
+                "is_active": active_flag,
                 "card_payload": card.card_payload,
             }
         )
+    summaries.sort(
+        key=lambda item: (
+            0 if (item["connected_product_count"] > 0 or item["is_active"]) else 1,
+            -item["connected_product_count"],
+            0 if item["is_active"] else 1,
+            item["source_client_id"] or "",
+        )
+    )
     present_count = 0
     return {
         "run_id": str(run.run_id),
@@ -474,6 +496,10 @@ def _serialize_card_summary(session: Session, card: EvidenceCard) -> dict[str, A
         "run_status": run.status if run else None,
         "card_status": card.card_status,
         "product_state": card.card_payload.get("product_state"),
+        "connected_product_count": sum(
+            1 for state in (card.card_payload.get("products") or []) if state.get("state") == "present"
+        ),
+        "is_active": bool((card.card_payload.get("profile") or {}).get("is_active")),
         "card_logic_version": card.card_logic_version,
         "created_at": _timestamp(card.created_at),
     }

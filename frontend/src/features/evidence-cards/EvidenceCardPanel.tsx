@@ -64,10 +64,12 @@ export function EvidenceCardPanel({
   snapshotId,
   filters,
   role,
+  focusClientId = null,
 }: {
   snapshotId: string;
   filters: Record<string, unknown>;
   role: DemoRole;
+  focusClientId?: string | null;
 }) {
   const [run, setRun] = useState<CardRun | null>(null);
   const [selected, setSelected] = useState<EvidenceCard | null>(null);
@@ -84,17 +86,17 @@ export function EvidenceCardPanel({
     setError("");
   }, [snapshotId, filterKey]);
 
-  async function generate() {
+  async function generate(focusId: string | null = focusClientId) {
     const requestId = ++requestSeq.current;
     setLoading(true); setError("");
     try {
       const result = await createCardRun(snapshotId, filters, role);
       if (requestId !== requestSeq.current) return;
-      const first = result.cards[0];
-      const firstCard = first ? await fetchCard(first.card_id) : null;
+      const target = (focusId ? result.cards.find((card) => card.source_client_id === focusId) : null) ?? result.cards[0];
+      const targetCard = target ? await fetchCard(target.card_id) : null;
       if (requestId !== requestSeq.current) return;
       setRun(result);
-      setSelected(firstCard);
+      setSelected(targetCard);
     } catch (reason) {
       if (requestId === requestSeq.current) {
         setError(reason instanceof Error ? reason.message : "Не удалось подготовить карточки");
@@ -103,6 +105,11 @@ export function EvidenceCardPanel({
       if (requestId === requestSeq.current) setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (!focusClientId || !snapshotId) return;
+    void generate(focusClientId);
+  }, [focusClientId, snapshotId, filterKey]);
 
   async function openCard(cardId: string) {
     const requestId = ++requestSeq.current;
@@ -148,7 +155,13 @@ export function EvidenceCardPanel({
             <nav className="evidence-card-list" aria-label="Компании в выбранном срезе">
               {run.cards.map((card) => (
                 <button className="evidence-card-choice" type="button" key={card.card_id} onClick={() => void openCard(card.card_id)} aria-current={selected?.card_id === card.card_id ? "true" : undefined}>
-                  <strong>{card.display_name}</strong><span>{card.source_client_id}</span><small>{stateSummary(card)}</small>
+                  <strong>{card.display_name}</strong><span>{card.source_client_id}</span>
+                  {typeof card.connected_product_count === "number" && (
+                    <em className={card.connected_product_count > 0 ? "card-client-badge has-products" : "card-client-badge no-products"}>
+                      {card.connected_product_count > 0 ? `Клиент с продуктами: ${card.connected_product_count}` : "Нет подключённых продуктов"}
+                    </em>
+                  )}
+                  <small>{stateSummary(card)}</small>
                 </button>
               ))}
             </nav>

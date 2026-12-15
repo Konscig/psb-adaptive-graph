@@ -62,6 +62,46 @@ def test_graph_returns_summary_legend_filters_and_hash(api_client, db_session):
     assert all(item.parameters_json.get("filters_hash") in {None, body["filters_hash"]} for item in events)
 
 
+def test_graph_search_filters_companies_case_insensitively_and_recomputes_summaries(api_client, db_session):
+    snapshot = load_demo(db_session)
+    response = api_client.get(
+        "/api/v1/coverage/graph",
+        params={
+            "snapshot_id": str(snapshot.snapshot_id),
+            "group_by": "regional_center",
+            "level": "clients",
+            "q": "синтетическая компания 01",
+            "product_code": "NBS-DMS",
+        },
+        headers=request_headers(),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    clients = [node for node in body["nodes"] if node["type"] == "client"]
+    assert [node["source_client_id"] for node in clients] == ["DEMO-001"]
+    assert all(item["total"] == 1 for item in body["product_summaries"])
+
+
+def test_graph_sorts_companies_with_connected_products_first(api_client, db_session):
+    snapshot = load_demo(db_session)
+    response = api_client.get(
+        "/api/v1/coverage/graph",
+        params={
+            "snapshot_id": str(snapshot.snapshot_id),
+            "group_by": "regional_center",
+            "level": "clients",
+            "product_code": "NBS-DMS",
+        },
+        headers=request_headers(),
+    )
+    assert response.status_code == 200
+    clients = [node for node in response.json()["nodes"] if node["type"] == "client"]
+    counts = [node["connected_product_count"] for node in clients]
+    assert counts == sorted(counts, reverse=True)
+    has_products = [count > 0 for count in counts]
+    assert has_products == sorted(has_products, reverse=True)
+
+
 def test_client_search_matches_display_name_client_id_and_synthetic_inn(api_client, db_session):
     snapshot = load_demo(db_session)
     client = db_session.scalar(select(SyntheticClient).where(SyntheticClient.source_client_id == "DEMO-001"))

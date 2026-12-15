@@ -29,6 +29,7 @@ export type CoverageNode = {
   activity_type?: string | null;
   employee_count?: number | null;
   is_active?: boolean | null;
+  connected_product_count?: number;
   bank_product_context?: string[];
   dms_connected_at?: string | null;
   dms_disconnected_at?: string | null;

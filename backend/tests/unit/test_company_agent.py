@@ -264,6 +264,51 @@ def test_direct_status_handles_aliases_and_does_not_match_plain_asset_words():
     assert company_agent._direct_status(context, "Есть ли у компании недвижимость?") is None
 
 
+def test_profile_hypothesis_is_allowed_for_unobserved_product_with_caveat():
+    context = _context(states={"NBS-DMS": {"state": "present"}, "NBS-NS": {"state": "present"}})
+    context.card.card_payload = {
+        "snapshot_date": "2026-12-01",
+        "profile": {"activity_type": "торговля", "segment": "средний", "employee_count": 120},
+        "facts": [], "product_recommendations": [],
+    }
+    draft = company_agent.AgentDraft(
+        summary="Торговая компания; ДМС и НС подключены. Можно обсудить банковскую гарантию.",
+        proposals=[
+            {"product_code": "BANK-GUARANTEE",
+             "reason": "Гипотеза по профилю: торговой компании с 120 сотрудниками могут быть нужны гарантии по контрактам.",
+             "question": "Есть ли контракты с требованием обеспечения?"},
+            {"product_code": "NBS-DMS", "reason": "Уже подключённый продукт.", "question": "Обсудить повторно?"},
+        ],
+        uncertainties=[],
+    )
+    result = company_agent._normalise(context, draft, "succeeded", [], "analysis")
+    assert [item["product_code"] for item in result["proposals"]] == ["BANK-GUARANTEE"]
+    assert result["proposals"][0]["client_state"] == "not_observed"
+    assert "нет записи" in result["proposals"][0]["reason"].lower()
+
+
+def test_model_unavailable_returns_partial_with_grounded_fallbacks(monkeypatch):
+    context = _context(states={"NBS-DMS": {"state": "absent"}, "NBS-NS": {"state": "absent"}})
+    context.card.card_payload = {
+        "snapshot_date": "2026-12-01",
+        "facts": [{"kind": "city", "values": ["Казань"], "evidence": []}],
+        "product_recommendations": [{
+            "product_code": "NBS-DMS",
+            "reason": "У 3 из 5 похожих компаний продукт подключён.",
+            "qualification_question": "Есть ли программа ДМС?",
+        }],
+    }
+    monkeypatch.setattr(company_agent.AgentContext, "load", lambda *args: context)
+    monkeypatch.setattr(company_agent, "execute_tool", lambda *_: {"facts": [], "verified_sources": [], "products": []})
+    monkeypatch.setattr(company_agent, "_completion", lambda *args, **kwargs: (_ for _ in ()).throw(company_agent.AgentUnavailable("429")))
+    result = company_agent.run_company_agent(None, context.card)
+    assert result["status"] == "partial"
+    assert result["model"] == "Данные среза (ИИ временно недоступен)"
+    assert [item["product_code"] for item in result["proposals"]] == ["NBS-DMS"]
+    assert "Казань" in result["summary"]
+    assert any(step["status"] == "unavailable" for step in result["trace"])
+
+
 def test_compare_does_not_match_missing_segment_or_activity():
     client = {"client_id": "client-1", "source_client_id": "DEMO-001", "display_name": "Компания",
               "segment": None, "activity_type": None, "product_states": {}}

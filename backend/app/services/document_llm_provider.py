@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from app.services.import_parser import UploadParseError
+from app.services.llm_gate import LLM_GATE
 from app.settings import settings
 
 _PROMPT_VERSION = "document-import.v4"
@@ -101,20 +102,23 @@ def request_document_fields(document: str) -> tuple[dict, dict[str, str | int]]:
     })
     deadline = llm_deadline.get() or (time.monotonic() + settings.document_llm_total_timeout_seconds)
     data = None
-    max_attempts = 2
+    max_attempts = 3
     for attempt in range(max_attempts):
         remaining = deadline - time.monotonic()
         if remaining <= 1:
             break
         try:
-            with build_opener(_NoRedirect()).open(
-                request, timeout=min(float(settings.document_llm_request_timeout_seconds), remaining),
-            ) as response:
-                data = response.read(_MAX_RESPONSE_BYTES + 1)
+            with LLM_GATE:
+                with build_opener(_NoRedirect()).open(
+                    request, timeout=min(float(settings.document_llm_request_timeout_seconds), remaining),
+                ) as response:
+                    data = response.read(_MAX_RESPONSE_BYTES + 1)
             break
         except HTTPError as exc:
             if exc.code in {429, 500, 502, 503, 504} and attempt + 1 < max_attempts:
-                pause = min(2 ** (attempt + 1), max(0, deadline - time.monotonic()))
+                delay = exc.headers.get("Retry-After", "")
+                pause = min(25, max(3, int(delay))) if delay.isdigit() else 4 * (attempt + 1)
+                pause = min(pause, max(0, deadline - time.monotonic()))
                 if pause <= 0:
                     break
                 time.sleep(pause)

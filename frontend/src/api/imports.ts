@@ -120,3 +120,66 @@ export async function createSnapshotRevision(input: {
     }),
   });
 }
+
+export type DeltaChange = {
+  field: string;
+  label: string;
+  old_value: string | null;
+  new_value: string | null;
+};
+
+export type DeltaPreview = {
+  snapshot_id: string;
+  snapshot_date: string;
+  version: number;
+  preview_id: string;
+  filename: string | null;
+  changes_count: number;
+  changed_clients: Array<{
+    source_client_id: string;
+    client_name: string;
+    row_number: number;
+    changes: DeltaChange[];
+  }>;
+  new_clients: Array<{ source_client_id: string; client_name: string; row_number: number }>;
+  unchanged_count: number;
+  suggested_snapshot_date: string | null;
+  can_confirm: boolean;
+  warnings: string[];
+  issues: ImportIssue[];
+  issues_total: number;
+  expires_at: string;
+};
+
+export function previewSnapshotDelta(snapshotId: string, previewId: string) {
+  return request<DeltaPreview>(`/api/v1/snapshots/${snapshotId}/delta-preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ preview_id: previewId }),
+  });
+}
+
+export function confirmSnapshotDelta(input: {
+  snapshotId: string;
+  expectedSourceVersion: number;
+  previewId: string;
+  columnMapping: Record<string, string>;
+  snapshotDate: string | null;
+  acceptedWarnings: string[];
+}, idempotencyKey: string = crypto.randomUUID()) {
+  return request<Snapshot>(`/api/v1/snapshots/${input.snapshotId}/delta`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+    },
+    body: JSON.stringify({
+      preview_id: input.previewId,
+      expected_source_version: input.expectedSourceVersion,
+      column_mapping: input.columnMapping,
+      snapshot_date: input.snapshotDate,
+      accepted_warnings: input.acceptedWarnings,
+      demo_role: "administrator",
+    }),
+  });
+}

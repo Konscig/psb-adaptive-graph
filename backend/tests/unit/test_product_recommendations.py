@@ -35,3 +35,11 @@ def test_unrelated_peer_does_not_create_opportunity():
     client = _client("A", "present", "absent")
     peer = _client("B", "present", "present", segment="крупный", activity="торговля")
     assert recommend_products(client, [client, peer], ["BANK-CONTEXT-SETTLEMENT", "NBS-DMS"]) == []
+
+
+def test_recommendation_without_connected_products_uses_profile_match():
+    client = _client("A", "absent", "absent")
+    peer = _client("B", "present", "present")
+    result = recommend_products(client, [client, peer], ["BANK-CONTEXT-SETTLEMENT", "NBS-DMS"])
+    assert {item["product_code"] for item in result} == {"BANK-CONTEXT-SETTLEMENT", "NBS-DMS"}
+    assert all("не подключён" in item["reason"] for item in result)

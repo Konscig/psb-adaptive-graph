@@ -15,6 +15,7 @@ from app.services.event_service import record_event
 from app.services.coverage_service import (
     GROUP_FIELDS,
     CoverageError,
+    CoverageSelection,
     aggregate_clients,
     select_coverage_clients,
 )
@@ -48,6 +49,7 @@ def coverage_graph(
     level: Literal["groups", "clients"] = "groups",
     group: str | None = Query(default=None, max_length=240),
     include_context: bool = False,
+    q: str | None = Query(default=None, max_length=200),
     session: Session = Depends(get_session),
 ):
     filters = _query_filters(
@@ -99,6 +101,24 @@ def coverage_graph(
         session.commit()
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
 
+    if q and q.strip():
+        query = " ".join(q.casefold().replace("ё", "е").split())
+
+        def matches(client: dict[str, object]) -> bool:
+            haystack = " ".join(
+                str(value or "") for value in (
+                    client.get("display_name"), client.get("source_client_id"), client.get("inn"),
+                )
+            ).casefold().replace("ё", "е")
+            return query in haystack
+
+        selection = CoverageSelection(
+            clients=[client for client in selection.clients if matches(client)],
+            applied_filters=selection.applied_filters,
+            filters_hash=selection.filters_hash,
+            excluded_by_unknown=selection.excluded_by_unknown,
+        )
+
     aggregates = aggregate_clients(selection.clients, group_by=group_by)
     selected_codes = selection.applied_filters.get("product_codes") or ["NBS-DMS"]
     selected_products = list(
@@ -139,7 +159,22 @@ def coverage_graph(
         nodes = product_nodes
         edges = []
         products_by_code = {product.code: product for product in selected_products}
-        for client in selection.clients:
+        ordered_clients = sorted(
+            selection.clients,
+            key=lambda client: (
+                0 if (
+                    any(state.get("state") == "present" for state in (client.get("product_states") or {}).values())
+                    or client.get("is_active")
+                ) else 1,
+                -sum(1 for state in (client.get("product_states") or {}).values() if state.get("state") == "present"),
+                0 if client.get("is_active") else 1,
+                client.get("source_client_id") or "",
+            ),
+        )
+        for client in ordered_clients:
+            connected_count = sum(
+                1 for state in (client.get("product_states") or {}).values() if state.get("state") == "present"
+            )
             client_node_id = f"client:{client['source_client_id']}"
             selected_states: list[dict[str, object]] = []
             for code in selected_codes:
@@ -177,6 +212,7 @@ def coverage_graph(
                     "activity_type": client["activity_type"],
                     "employee_count": client["employee_count"],
                     "is_active": client["is_active"],
+                    "connected_product_count": connected_count,
                     "product_states": selected_states,
                     "data_mode": "synthetic",
                 }

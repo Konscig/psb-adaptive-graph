@@ -75,3 +75,7 @@ def test_card_run_skips_confirmed_dms_and_returns_non_personalized_statuses(api_
     assert {card["card_status"] for card in body["cards"]} == {"consider", "caution", "insufficient_data"}
     assert {card["product_state"] for card in body["cards"]} >= {"absent", "present", "unknown", "disconnected"}
     assert "purchase_likelihood" not in str(body).lower()
+    connected_counts = [card["connected_product_count"] for card in body["cards"]]
+    assert connected_counts == sorted(connected_counts, reverse=True)
+    flags = [count > 0 or bool(card["is_active"]) for count, card in zip(connected_counts, body["cards"], strict=True)]
+    assert flags == sorted(flags, reverse=True)

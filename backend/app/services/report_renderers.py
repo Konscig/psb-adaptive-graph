@@ -32,6 +32,34 @@ def _plain_agent_text(value: str) -> str:
     return "\n".join(lines)
 
 
+_AGENT_STATE_LABELS = {
+    "present": "подключён",
+    "absent": "не подключён",
+    "disconnected": "отключён",
+    "unknown": "статус не указан",
+    "not_observed": "нет записи в срезе",
+}
+
+
+def _agent_brief_text(agent: dict[str, Any] | None) -> str:
+    if not agent:
+        return "Не запускался"
+    lines = [f"Коротко: {_plain_agent_text(str(agent.get('summary', agent.get('answer', ''))))}"]
+    proposals = agent.get("proposals") or []
+    if proposals:
+        lines.append("Что обсудить:")
+        for part in proposals:
+            state = _AGENT_STATE_LABELS.get(str(part.get("client_state")), "")
+            lines.append(
+                f"— {part.get('product_name', '')}" + (f" ({state})" if state else "")
+                + f": {part.get('reason', '')} Вопрос: {part.get('question', '')}"
+            )
+    uncertainties = agent.get("uncertainties") or []
+    if uncertainties:
+        lines.append("Что уточнить: " + "; ".join(str(item) for item in uncertainties))
+    return "\n".join(lines)
+
+
 def render_report(payload: dict[str, Any], output_format: str) -> bytes:
     if output_format == "pdf":
         return _render_pdf(_report_html(payload))
@@ -261,9 +289,25 @@ def _report_html(payload: dict[str, Any]) -> str:
                 short_agent_text = full_agent_text[:700].rsplit(" ", 1)[0] + ("… Полный текст доступен в карточке компании." if len(full_agent_text) > 700 else "")
                 public_urls = sorted({url for step in agent.get("trace", []) for url in step.get("sources", []) if isinstance(url, str) and url.startswith("https://www.psbank.ru/")})
                 public_links = "".join(f'<li><a href="{escape(url)}">{escape(url)}</a></li>' for url in public_urls[:4])
-                agent_text = f"<h3>Сохранённая сводка ИИ-агента</h3><p>{escape(short_agent_text).replace(chr(10), '<br>')}</p><p class='note'>Публичные источники: {'ссылки ниже' if public_links else 'не подтверждены'}</p>{f'<ul>{public_links}</ul>' if public_links else ''}" if agent else "<p class='note'>Анализ ИИ-агента для этой компании не запускался.</p>"
-                agent_proposals = "".join(f"<li>{escape(str(part.get('product_name', '')))}: {escape(str(part.get('reason', '')))} Вопрос: {escape(str(part.get('question', '')))}</li>" for part in agent.get("proposals", []))
-                blocks.append(f"<section class='company-brief'><h2>{heading}</h2><p class='meta'>{escape(details)}</p><p><strong>Продукты в выбранном срезе:</strong> {escape(products or 'Нет записей')}</p>{agent_text}<h3>Предложения агента</h3><ul>{agent_proposals or '<li>Нет проверенного предложения.</li>'}</ul><h3>Предложения по сопоставимым компаниям</h3><ul>{proposals or '<li>Не найдены.</li>'}</ul><h3>Подтверждённые факты</h3><ul>{facts or '<li>Не найдены.</li>'}</ul><h3>Источники</h3><ul>{sources or '<li>Не найдены.</li>'}</ul><h3>Заметки менеджера</h3><ul>{notes or '<li>Заметок нет.</li>'}</ul></section>")
+                agent_proposals_html = "".join(
+                    f"<li><strong>{escape(str(part.get('product_name', '')))}</strong>"
+                    f" <span class='agent-state'>{escape(_AGENT_STATE_LABELS.get(str(part.get('client_state')), ''))}</span>"
+                    f"<br>{escape(str(part.get('reason', '')))}<br><em>Вопрос для уточнения:</em> {escape(str(part.get('question', '')))}</li>"
+                    for part in agent.get("proposals", [])
+                ) if agent else ""
+                uncertainties_html = "".join(f"<li>{escape(str(item))}</li>" for item in (agent.get("uncertainties") or [])) if agent else ""
+                if agent:
+                    status_note = "Модель была временно недоступна; вывод построен по проверенным данным среза." if agent.get("status") == "partial" else "Вывод ИИ-агента по проверенным данным среза. Это темы для разговора, а не подтверждённая потребность."
+                    agent_text = (
+                        f"<h3>Вывод ИИ-агента</h3><p><strong>Коротко:</strong> {escape(short_agent_text).replace(chr(10), '<br>')}</p>"
+                        f"<p class='note'>{escape(status_note)}</p>"
+                        f"{f'<h3>Что обсудить</h3><ul>{agent_proposals_html}</ul>' if agent_proposals_html else '<p>Проверенных продуктовых предложений нет.</p>'}"
+                        f"{f'<h3>Что уточнить</h3><ul>{uncertainties_html}</ul>' if uncertainties_html else ''}"
+                        f"<p class='note'>Публичные источники: {'ссылки ниже' if public_links else 'не подтверждены'}</p>{f'<ul>{public_links}</ul>' if public_links else ''}"
+                    )
+                else:
+                    agent_text = "<p class='note'>Анализ ИИ-агента для этой компании не запускался.</p>"
+                blocks.append(f"<section class='company-brief'><h2>{heading}</h2><p class='meta'>{escape(details)}</p><p><strong>Продукты в выбранном срезе:</strong> {escape(products or 'Нет записей')}</p>{agent_text}<h3>Предложения по сопоставимым компаниям</h3><ul>{proposals or '<li>Не найдены.</li>'}</ul><h3>Подтверждённые факты</h3><ul>{facts or '<li>Не найдены.</li>'}</ul><h3>Источники</h3><ul>{sources or '<li>Не найдены.</li>'}</ul><h3>Заметки менеджера</h3><ul>{notes or '<li>Заметок нет.</li>'}</ul></section>")
         elif field == "distribution":
             rows = [[item.get("group"), item.get("total"), item.get("present"), item.get("absent"), item.get("disconnected"), item.get("unknown"), item.get("known_count"), "—" if item.get("observed_share") is None else f"{item['observed_share'] * 100:.1f}%"] for item in values.get(field, [])]
             blocks.append(_html_table("Распределение по группам", ["Группа", "Всего", "Есть", "Не подключён", "Отключён", "Статус не указан", "Известное", "Доля"], rows))
@@ -454,7 +498,7 @@ def _render_report_pptx(payload: dict[str, Any]) -> bytes:
                         "; ".join(f"{_fact_label(fact.get('kind'))}: {', '.join(str(value) for value in fact.get('values', []))}" for fact in item.get("facts", []))
                         + " · " + "; ".join(str(source.get("source_name", "")) for source in item.get("sources", []))
                     )[:600]],
-                    ["Анализ ИИ", _plain_agent_text((item.get("agent_analysis") or {}).get("summary", "Не запускался"))[:600]],
+                    ["Анализ ИИ", _agent_brief_text(item.get("agent_analysis") or None)[:900]],
                 ]
                 add_table_pages(str(item.get("company", "Компания")), ["Поле", "Значение"], rows, page_size=10, column_widths=[2.2, 9.9], body_row_height=0.5)
         elif field == "distribution":
@@ -633,7 +677,7 @@ def _render_report_xlsx(payload: dict[str, Any]) -> bytes:
                  "; ".join(note.get("reason", "") for note in item.get("notes", [])),
                  "; ".join(f"{_fact_label(fact.get('kind'))}: {', '.join(str(value) for value in fact.get('values', []))}" for fact in item.get("facts", [])),
                  "; ".join(f"{source.get('source_name')}: {source.get('locator')}" for source in item.get("sources", [])),
-                 _plain_agent_text((item.get("agent_analysis") or {}).get("summary", "Не запускался"))]
+                 _agent_brief_text(item.get("agent_analysis") or None)]
                 for item in values.get("company_briefs", [])]
         add_table_sheet("Досье компаний", "CompanyBriefs", ["ID", "Компания", "Регион", "Сегмент", "Деятельность", "Сотрудники", "Продукты", "Для обсуждения", "Заметки", "Подтверждённые факты", "Источники", "Анализ ИИ"], rows, [18, 35, 25, 20, 32, 16, 75, 100, 65, 75, 75, 110])
 

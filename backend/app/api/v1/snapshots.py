@@ -10,7 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.persistence.database import get_session
 from app.persistence.models import ClientProductState, ClientSnapshotProfile, DataSnapshot, ImportReport, Product
-from app.schemas.imports import ConfirmSnapshotRequest, SnapshotRevisionRequest
+from app.schemas.imports import (
+    ConfirmSnapshotRequest,
+    SnapshotDeltaConfirmRequest,
+    SnapshotDeltaPreviewRequest,
+    SnapshotRevisionRequest,
+)
 from app.services.event_service import record_event
 from app.services.import_preview_service import ImportPreviewExpired, ImportPreviewNotFound
 from app.services.snapshot_service import (
@@ -24,6 +29,7 @@ from app.services.snapshot_service import (
     snapshot_from_idempotent_event,
 )
 from app.services.product_catalog import serialize_product
+from app.services.delta_service import confirm_snapshot_delta, preview_snapshot_delta
 
 router = APIRouter(prefix="/api/v1/snapshots", tags=["snapshots"])
 
@@ -281,6 +287,102 @@ def revise_snapshot(
         )
         session.commit()
         _raise_operation_error(exc)
+
+
+@router.post("/{snapshot_id}/delta-preview")
+def delta_preview(
+    snapshot_id: UUID,
+    payload: SnapshotDeltaPreviewRequest,
+    session: Session = Depends(get_session),
+):
+    try:
+        return preview_snapshot_delta(
+            session,
+            source_snapshot_id=snapshot_id,
+            preview_id=payload.preview_id,
+        )
+    except ImportPreviewExpired as exc:
+        session.rollback()
+        raise HTTPException(status_code=410, detail={"code": "PREVIEW_EXPIRED", "message": str(exc)}) from exc
+    except ImportPreviewNotFound as exc:
+        session.rollback()
+        raise HTTPException(status_code=404, detail={"code": "PREVIEW_NOT_FOUND", "message": str(exc)}) from exc
+    except SnapshotOperationError as exc:
+        session.rollback()
+        _raise_operation_error(exc)
+
+
+@router.post("/{snapshot_id}/delta", status_code=201)
+def confirm_delta(
+    snapshot_id: UUID,
+    payload: SnapshotDeltaConfirmRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=200),
+    session: Session = Depends(get_session),
+):
+    event_type = "snapshots.delta"
+    request_data = {
+        "snapshot_id": str(snapshot_id),
+        "expected_source_version": payload.expected_source_version,
+        "preview_id": str(payload.preview_id),
+        "column_mapping": payload.column_mapping,
+        "snapshot_date": payload.snapshot_date.isoformat() if payload.snapshot_date else None,
+        "accepted_warnings": sorted(set(payload.accepted_warnings)),
+        "demo_role": payload.demo_role,
+    }
+    request_hash = request_fingerprint(request_data)
+    key_hash = idempotency_key_fingerprint(idempotency_key)
+    try:
+        previous = lookup_idempotent_event(session, event_type=event_type, key_hash=key_hash, request_hash=request_hash)
+        if previous is not None:
+            return snapshot_from_idempotent_event(session, previous, child=True)
+    except SnapshotOperationError as exc:
+        _raise_operation_error(exc)
+
+    operation_id = uuid4()
+    started = record_event(
+        session,
+        operation_id=operation_id,
+        event_type=event_type,
+        phase="started",
+        demo_role=payload.demo_role,
+        snapshot_ids=[snapshot_id],
+        parameters={"data_mode": "synthetic", "idempotency_key_hash": key_hash, "request_hash": request_hash},
+    )
+    session.commit()
+    start_time = time.monotonic()
+    try:
+        return confirm_snapshot_delta(
+            session,
+            source_snapshot_id=snapshot_id,
+            expected_source_version=payload.expected_source_version,
+            preview_id=payload.preview_id,
+            column_mapping=payload.column_mapping,
+            snapshot_date=payload.snapshot_date,
+            accepted_warnings=payload.accepted_warnings,
+            demo_role=payload.demo_role,
+            idempotency_key=idempotency_key,
+            operation_id=operation_id,
+            started_event_id=started.event_id,
+        )
+    except (ImportPreviewExpired, ImportPreviewNotFound, SnapshotOperationError) as exc:
+        session.rollback()
+        code = getattr(exc, "code", "PREVIEW_EXPIRED" if isinstance(exc, ImportPreviewExpired) else "PREVIEW_NOT_FOUND")
+        status_code = getattr(exc, "status_code", 410 if isinstance(exc, ImportPreviewExpired) else 404)
+        record_event(
+            session,
+            operation_id=operation_id,
+            previous_event_id=started.event_id,
+            event_type=event_type,
+            phase="failed",
+            demo_role=payload.demo_role,
+            snapshot_ids=[snapshot_id],
+            outcome_code=code,
+            duration_ms=int((time.monotonic() - start_time) * 1000),
+            message_code=code,
+            parameters={"data_mode": "synthetic", "idempotency_key_hash": key_hash, "request_hash": request_hash},
+        )
+        session.commit()
+        raise HTTPException(status_code=status_code, detail={"code": code, "message": str(exc)}) from exc
 
 
 def _raise_operation_error(exc: SnapshotOperationError) -> None:

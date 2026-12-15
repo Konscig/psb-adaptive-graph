@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchCoverageGraph,
   fetchSnapshotFacets,
-  searchCoverageClients,
   type CoverageGraphResponse,
   type ProductState,
   type ProductSummary,
@@ -14,6 +13,7 @@ import { CoverageGraph } from "./graph/CoverageGraph";
 import { EvidenceCardPanel } from "../evidence-cards/EvidenceCardPanel";
 import { ExportDialog } from "../exports/ExportDialog";
 import { ImportWorkflow } from "../import/ImportWorkflow";
+import { SnapshotDeltaPanel } from "../import/SnapshotDeltaPanel";
 import { SnapshotRevisionPanel } from "../import/SnapshotRevisionPanel";
 import { recordInteraction } from "../journal/interactionEvents";
 
@@ -37,12 +37,14 @@ function ProductDetailsDialog({
   graph,
   snapshotDate,
   onClose,
+  onOpenCompany,
 }: {
   product: ProductSummary;
   catalogItem: SnapshotFacets["products"][number] | undefined;
   graph: CoverageGraphResponse;
   snapshotDate: string | undefined;
   onClose: () => void;
+  onOpenCompany?: (sourceClientId: string) => void;
 }) {
   useEffect(() => {
     function closeOnEscape(event: KeyboardEvent) {
@@ -76,12 +78,15 @@ function ProductDetailsDialog({
           <section><h3>Что спросить у клиента</h3><p>{catalogItem?.qualification_question ?? "Уточнить задачу клиента и условия продукта."}</p></section>
           <small>{catalogItem?.terms_status ?? "Условия продукта требуют подтверждения."}</small>
         </div>
-        <dl className="product-dialog-meta">
-          <div><dt>Код</dt><dd>{product.code}</dd></div>
-          <div><dt>Срез</dt><dd>{snapshotDate ?? "—"}</dd></div>
-          <div><dt>Источник в схеме</dt><dd>{catalogItem?.source_cell ? `schema.xlsx · ${catalogItem.source_cell}` : "Не указан"}</dd></div>
-          <div><dt>Исходное название</dt><dd>{catalogItem?.source_label ?? product.label}</dd></div>
-        </dl>
+        <details className="product-dialog-technical">
+          <summary>Технические детали</summary>
+          <dl className="product-dialog-meta">
+            <div><dt>Код</dt><dd>{product.code}</dd></div>
+            <div><dt>Срез</dt><dd>{snapshotDate ?? "—"}</dd></div>
+            <div><dt>Источник в схеме</dt><dd>{catalogItem?.source_cell ? `schema.xlsx · ${catalogItem.source_cell}` : "Не указан"}</dd></div>
+            <div><dt>Исходное название</dt><dd>{catalogItem?.source_label ?? product.label}</dd></div>
+          </dl>
+        </details>
         <div className="product-dialog-total">
           <strong>{product.total}</strong><span>компаний в текущей выборке</span>
           <small>{product.known_count} со статусом в срезе{product.share !== null ? ` · ${Math.round(product.share * 100)}% из них имеют продукт` : ""}</small>
@@ -90,12 +95,12 @@ function ProductDetailsDialog({
           {states.map((state) => (
             <section key={state} className={`product-dialog-state state-${state.replace("_", "-")}`}>
               <div><strong>{product[state]}</strong><span>{PRODUCT_STATE_LABELS[state]}</span></div>
-              {graph.aggregated ? <small>Примеры компаний скрыты для крупной выборки. Сузьте фильтры, чтобы увидеть компании.</small> : examplesByState[state].length ? <ul>{examplesByState[state].map((client) => <li key={`${client.id}-${client.name}`}>{client.name}<small>{client.id}</small></li>)}</ul> : <small>Компаний в этой группе нет</small>}
+              {graph.aggregated ? <small>Примеры компаний скрыты для крупной выборки. Сузьте фильтры, чтобы увидеть компании.</small> : examplesByState[state].length ? <ul>{examplesByState[state].map((client) => <li key={`${client.id}-${client.name}`}>{onOpenCompany ? <button type="button" className="company-link-button" onClick={() => { onClose(); onOpenCompany(client.id); }}><strong>{client.name}</strong><small>{client.id}</small></button> : <>{client.name}<small>{client.id}</small></>}</li>)}</ul> : <small>Компаний в этой группе нет</small>}
               {examplesByState[state].length === 5 && <small>Показаны первые 5 компаний.</small>}
             </section>
           ))}
         </div>
-        <p className="product-dialog-note">«Не подключён» — в записи стоит «нет»; «Статус не указан» — запись есть без значения; «Нет записи» — продукт не упомянут в срезе. Последние два случая требуют проверки.</p>
+        <p className="product-dialog-note">«Не подключён» — в записи стоит «нет»; «Статус не указан» — запись есть без значения; «Нет записи» — продукт не упомянут в срезе. Последние два случая требуют проверки. Нажмите на компанию, чтобы открыть её карточку.</p>
       </section>
     </div>
   );
@@ -179,6 +184,7 @@ export function CoverageDashboard({
   const [highlightedClientId, setHighlightedClientId] = useState<string | null>(null);
   const [activeProductCode, setActiveProductCode] = useState<string | null>(null);
   const [searchCount, setSearchCount] = useState<number | null>(null);
+  const [focusClientId, setFocusClientId] = useState<string | null>(null);
   const [loadingSnapshots, setLoadingSnapshots] = useState(true);
   const [snapshotRefresh, setSnapshotRefresh] = useState(0);
   const [loadingGraph, setLoadingGraph] = useState(false);
@@ -244,20 +250,35 @@ export function CoverageDashboard({
       return;
     }
     let active = true;
+    const query = search.trim();
     const params = new URLSearchParams({ snapshot_id: selectedSnapshotId, level: "clients", group_by: "regional_center" });
     selectedProducts.forEach((code) => params.append("product_code", code));
     if (region) params.append("region", region);
     if (segment) params.append("segment", segment);
     if (activityType) params.append("activity_type", activityType);
     if (isActive) params.append("is_active", isActive);
+    if (query) params.append("q", query);
     setLoadingGraph(true);
     setError("");
-    void fetchCoverageGraph(params)
-      .then((response) => { if (active) setGraph(response); })
-      .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "Не удалось загрузить срез"); })
-      .finally(() => { if (active) setLoadingGraph(false); });
-    return () => { active = false; };
-  }, [selectedSnapshotId, selectedProducts, region, segment, activityType, isActive]);
+    const timeout = window.setTimeout(() => {
+      void fetchCoverageGraph(params)
+        .then((response) => {
+          if (!active) return;
+          setGraph(response);
+          const clients = response.nodes.filter((node) => node.type === "client");
+          if (query) {
+            setSearchCount(clients.length);
+            setHighlightedClientId(clients[0]?.source_client_id ?? null);
+          } else {
+            setSearchCount(null);
+            setHighlightedClientId(null);
+          }
+        })
+        .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "Не удалось загрузить срез"); })
+        .finally(() => { if (active) setLoadingGraph(false); });
+    }, query ? 180 : 0);
+    return () => { active = false; window.clearTimeout(timeout); };
+  }, [selectedSnapshotId, selectedProducts, region, segment, activityType, isActive, search]);
 
   useEffect(() => {
     if (!graph?.filters_hash) return;
@@ -267,30 +288,13 @@ export function CoverageDashboard({
     recordInteraction("ui.filters_changed", { demoRole: role, snapshotId: selectedSnapshotId, filtersHash: graph.filters_hash });
   }, [graph?.filters_hash, role, selectedSnapshotId]);
 
-  useEffect(() => {
-    if (!selectedSnapshotId || search.trim().length < 2) {
-      setHighlightedClientId(null); setSearchCount(null); return;
-    }
-    let active = true;
-    const filters = new URLSearchParams();
-    if (region) filters.append("region", region);
-    if (segment) filters.append("segment", segment);
-    if (activityType) filters.append("activity_type", activityType);
-    if (isActive) filters.append("is_active", isActive);
-    const timeout = window.setTimeout(() => {
-      void searchCoverageClients(selectedSnapshotId, search.trim(), filters)
-        .then((response) => {
-          if (!active) return;
-          setSearchCount(response.total);
-          setHighlightedClientId(response.items[0]?.source_client_id ?? null);
-        })
-        .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "Поиск не выполнен"); });
-    }, 180);
-    return () => { active = false; window.clearTimeout(timeout); };
-  }, [selectedSnapshotId, search, region, segment, activityType, isActive]);
-
   function clearFilters() {
     setRegion(""); setSegment(""); setActivityType(""); setIsActive(""); setSearch("");
+  }
+
+  function openCompany(sourceClientId: string) {
+    setFocusClientId(sourceClientId);
+    onNavigate?.("cards");
   }
 
   function onSnapshotCreated(snapshot: Snapshot) {
@@ -325,7 +329,7 @@ export function CoverageDashboard({
               <label className="field"><span>Сегмент</span><select value={segment} onChange={(event) => setSegment(event.currentTarget.value)}><option value="">Все</option>{facets.segment.map((value) => <option key={value}>{value}</option>)}</select></label>
               <label className="field"><span>Вид деятельности</span><select value={activityType} onChange={(event) => setActivityType(event.currentTarget.value)}><option value="">Все</option>{facets.activity_type.map((value) => <option key={value}>{value}</option>)}</select></label>
               <label className="field"><span>Активность клиента</span><select value={isActive} onChange={(event) => setIsActive(event.currentTarget.value)}><option value="">Любая</option><option value="true">Активный</option><option value="false">Не активный</option></select></label>
-              {section === "graph" && <label className="field company-search"><span>Найти компанию</span><input type="search" value={search} onChange={(event) => setSearch(event.currentTarget.value)} placeholder="Название или ID компании" /></label>}
+              {section === "graph" && <label className="field company-search"><span>Найти компанию</span><input type="search" value={search} onChange={(event) => setSearch(event.currentTarget.value)} placeholder="Название, ИНН или ID — регистр не важен" /></label>}
               <button type="button" className="button button-quiet clear-filters" onClick={clearFilters}>Сбросить фильтры</button>
             </div>
           </fieldset>
@@ -333,7 +337,7 @@ export function CoverageDashboard({
       )}
 
       {error && <p className="notice notice-error" role="alert">{error}</p>}
-      {searchCount !== null && section === "graph" && <p className="field-hint search-result">Найдено: {searchCount}{highlightedClientId ? ` · подсвечена ${highlightedClientId}` : ""}</p>}
+      {searchCount !== null && section === "graph" && <p className="field-hint search-result" role="status">Найдено компаний: {searchCount}. На графе показаны только совпадения{searchCount ? ` · первая: ${highlightedClientId ?? ""}` : ""}.</p>}
       {loadingGraph && <p role="status" className="field-hint">Обновляю данные выбранных компаний…</p>}
       {!loadingSnapshots && snapshots.length === 0 && section !== "import" && section !== "history" && <p className="empty-state">Срезов пока нет. Откройте «Загрузить срез», чтобы добавить файл.</p>}
       {selectedProducts.length === 0 && section !== "history" && section !== "import" && <p className="empty-state">Выбери хотя бы один продукт в фильтре «Продукты в срезе».</p>}
@@ -362,17 +366,17 @@ export function CoverageDashboard({
       {section === "overview" && activeProductCode && graph && (() => {
         const product = graph.product_summaries.find((item) => item.code === activeProductCode);
         if (!product) return null;
-        return <ProductDetailsDialog product={product} catalogItem={facets.products.find((item) => item.code === activeProductCode)} graph={graph} snapshotDate={selectedSnapshot?.snapshot_date} onClose={() => setActiveProductCode(null)} />;
+        return <ProductDetailsDialog product={product} catalogItem={facets.products.find((item) => item.code === activeProductCode)} graph={graph} snapshotDate={selectedSnapshot?.snapshot_date} onClose={() => setActiveProductCode(null)} onOpenCompany={openCompany} />;
       })()}
 
       {section === "graph" && graph && (
         <section className="full-graph-view" aria-labelledby="graph-view-title">
-          <div className="section-heading compact-heading"><div><p className="eyebrow">Связи по выбранным продуктам</p><h2 id="graph-view-title">Компании в срезе</h2></div><span className="field-hint">Нажми на узел компании, чтобы раскрыть данные</span></div>
-          <CoverageGraph graph={graph} highlightedClientId={highlightedClientId} selectedGroup="" onSelectGroup={() => undefined} />
+          <div className="section-heading compact-heading"><div><p className="eyebrow">Связи по выбранным продуктам</p><h2 id="graph-view-title">Компании в срезе</h2></div><span className="field-hint">Узлы фильтров и поиска слева · нажмите компанию, чтобы раскрыть профиль и перейти в карточку</span></div>
+          <CoverageGraph graph={graph} highlightedClientId={highlightedClientId} selectedGroup="" onSelectGroup={() => undefined} searchQuery={search} onOpenCompany={openCompany} />
         </section>
       )}
 
-      {section === "cards" && selectedSnapshotId && selectedProducts.length > 0 && <EvidenceCardPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} />}
+      {section === "cards" && selectedSnapshotId && selectedProducts.length > 0 && <EvidenceCardPanel snapshotId={selectedSnapshotId} filters={cardFilters} role={role} focusClientId={focusClientId} />}
       {section === "history" && (
         <section className="workspace-card snapshot-history" aria-labelledby="snapshot-history-title">
           <div className="section-heading"><div><p className="eyebrow">Не сравнение показателей · версии исходных данных</p><h2 id="snapshot-history-title">История срезов</h2></div></div>
@@ -385,7 +389,7 @@ export function CoverageDashboard({
           <SnapshotRevisionPanel onSnapshotCreated={onSnapshotCreated} />
         </section>
       )}
-      {section === "import" && role === "administrator" && <><ImportWorkflow onSnapshotCreated={onSnapshotCreated} /><SnapshotRevisionPanel onSnapshotCreated={onSnapshotCreated} /></>}
+      {section === "import" && role === "administrator" && <><ImportWorkflow onSnapshotCreated={onSnapshotCreated} /><SnapshotDeltaPanel onSnapshotCreated={onSnapshotCreated} /><SnapshotRevisionPanel onSnapshotCreated={onSnapshotCreated} /></>}
       {section === "export" && selectedSnapshotId && graph && selectedProducts.length > 0 && <ExportDialog snapshotId={selectedSnapshotId} snapshotDate={selectedSnapshot?.snapshot_date} filters={cardFilters} filterSummary={activeFilterSummary} filtersHash={graph.filters_hash} groupBy="regional_center" level="clients" includeContext={false} highlightedClientId={highlightedClientId} role={role} />}
     </section>
   );

@@ -35,7 +35,7 @@ function card(id: string, name: string) {
       rules_version: "1",
       data_mode: "synthetic",
       agent_analysis: {
-        agent_version: "7",
+        agent_version: "9",
         model: "test-model",
         kind: "analysis",
         status: "succeeded",

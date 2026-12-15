@@ -135,6 +135,8 @@ export function ExportDialog({
         <small>Ключ выборки: {filtersHash.slice(0, 12)}</small>
       </div>
 
+      <ReportHistory refreshKey={historyRefresh} />
+
       <div className="export-main-controls">
         <div className="export-format-picker" role="group" aria-label="Формат отчёта">
           {(["pptx", "pdf", "xlsx"] as const).map((format) => (
@@ -183,7 +185,6 @@ export function ExportDialog({
 
       {error && <p role="alert" className="notice notice-error">{error}</p>}
       {success && <p role="status" className="notice notice-success">{success}</p>}
-      <ReportHistory refreshKey={historyRefresh} />
     </section>
   );
 }

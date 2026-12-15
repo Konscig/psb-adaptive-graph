@@ -55,7 +55,7 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
   useEffect(() => {
     let active = true;
     const currentInitial = initialRef.current;
-    const saved = currentInitial?.agent_version === "7" && currentInitial.status === "succeeded" ? currentInitial : undefined;
+    const saved = currentInitial?.agent_version === "9" && currentInitial.status === "succeeded" ? currentInitial : undefined;
     setAnalysis(saved); setMessages([]); setOpenedRun(null); setError("");
     void fetchAgentRuns(cardId).then((value) => { if (active) setRuns(value.items); }).catch(() => { if (active) setRuns([]); });
     if (!saved) {
@@ -121,7 +121,7 @@ export function CompanyAgentPanel({ cardId, initial }: { cardId: string; initial
         <a href="/docs" target="_blank" rel="noreferrer">Контракты инструментов в Swagger</a>
       </details>
     </div>}
-    {!loading && (error || analysis?.status === "partial") && <div className="agent-retry"><p role="alert">{error || "Модель вернула неполный ответ; факты из среза сохранены."}</p><button className="button button-secondary" type="button" onClick={() => void retry()}>Повторить анализ</button></div>}
+    {!loading && (error || analysis?.status === "partial") && <div className="agent-retry"><p role="alert">{error || (analysis?.model?.includes("недоступен") ? "GigaChat временно недоступен — показаны проверенные данные среза и обоснованные темы для обсуждения. Можно повторить анализ позже." : "Модель вернула неполный ответ; факты из среза сохранены.")}</p><button className="button button-secondary" type="button" onClick={() => void retry()}>Повторить анализ</button></div>}
     <div className="agent-chat"><div className="agent-chat-heading"><h5>Спросить о компании или продукте</h5><small>Ответы и вызовы инструментов сохраняются в истории карточки.</small></div>
       {messages.map((item, index) => <div className={`agent-chat-message ${item.role}`} key={index}><strong>{item.role === "user" ? "Вопрос" : "Ответ"}</strong><p>{item.content}</p>{item.result && <details><summary>Как получен ответ</summary><TraceView result={item.result} /></details>}</div>)}
       {chatLoading && <Skeleton />}

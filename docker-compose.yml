@@ -1,6 +1,11 @@
 services:
   db:
     image: postgres:18
+    restart: unless-stopped
+    # Sync I/O avoids sporadic PostgreSQL 18 AIO worker crashes observed in
+    # Docker Desktop during the customer demo (server went into recovery).
+    command: ["postgres", "-c", "io_method=sync"]
+    shm_size: 256mb
     environment:
       POSTGRES_DB: coverage
       POSTGRES_USER: postgres
@@ -14,6 +19,7 @@ services:
       retries: 12
 
   api:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: backend/Dockerfile
