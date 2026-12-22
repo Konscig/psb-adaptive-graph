@@ -1,5 +1,5 @@
 from datetime import date
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
@@ -79,3 +79,28 @@ def test_card_run_skips_confirmed_dms_and_returns_non_personalized_statuses(api_
     assert connected_counts == sorted(connected_counts, reverse=True)
     flags = [count > 0 or bool(card["is_active"]) for count, card in zip(connected_counts, body["cards"], strict=True)]
     assert flags == sorted(flags, reverse=True)
+
+
+def test_agent_analysis_cancel_can_arrive_before_the_analysis_request(api_client, db_session):
+    snapshot = load_latest_snapshot(db_session)
+    run_response = api_client.post(
+        "/api/v1/card-runs",
+        headers={**local_headers(), "Content-Type": "application/json"},
+        json={"snapshot_id": str(snapshot.snapshot_id), "filters": {}, "rules_version": "1"},
+    )
+    card_id = run_response.json()["cards"][0]["card_id"]
+    generation_id = uuid4()
+
+    cancel_response = api_client.post(
+        f"/api/v1/cards/{card_id}/agent-analysis/cancel?generation_id={generation_id}",
+        headers=local_headers(),
+    )
+    analysis_response = api_client.post(
+        f"/api/v1/cards/{card_id}/agent-analysis",
+        headers={**local_headers(), "X-Generation-ID": str(generation_id)},
+    )
+
+    assert cancel_response.status_code == 200
+    assert cancel_response.json()["cancel_requested"] is True
+    assert analysis_response.status_code == 409
+    assert analysis_response.json()["error"]["code"] == "AGENT_CANCELLED"

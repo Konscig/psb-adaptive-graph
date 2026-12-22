@@ -30,6 +30,7 @@ from app.services.coverage_service import CoverageError, CoverageSelection, sele
 from app.services.event_service import record_event
 from app.services.product_catalog import load_product_catalog
 from app.services.product_recommendations import recommend_products
+from app.services.recommendation_framework import expert_matrix_payload, recommendation_factors
 
 RULES_VERSION = "1"
 _RULES_VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$")
@@ -213,7 +214,47 @@ def get_card(session: Session, card_id: UUID) -> dict[str, Any] | None:
     if card is None:
         return None
     result = _serialize_card_summary(session, card)
-    result["card_payload"] = card.card_payload
+    payload = dict(card.card_payload or {})
+    notes = [
+        str(value)
+        for fact in payload.get("facts", [])
+        if fact.get("kind") == "note"
+        for value in fact.get("values", [])
+        if value is not None
+    ]
+    if not notes:
+        notes = [
+            str(item.get("exact_excerpt"))
+            for item in payload.get("verified_sources", [])
+            if item.get("kind") == "note" and item.get("exact_excerpt")
+        ]
+    factors = recommendation_factors(payload.get("profile", {}), payload.get("facts", []), notes)
+    product_codes = [
+        item["code"]
+        for item in payload.get("products", [])
+        if isinstance(item, dict) and item.get("code")
+    ]
+    if not product_codes:
+        product_code = (payload.get("product") or {}).get("product_code")
+        if product_code:
+            product_codes = [product_code]
+    analysis = payload.get("agent_analysis") or {}
+    product_columns = [
+        {
+            "code": str(proposal["product_code"]),
+            "label": str(proposal.get("product_name") or proposal["product_code"]),
+        }
+        for proposal in analysis.get("proposals", [])
+        if isinstance(proposal, dict) and proposal.get("product_code")
+    ]
+    payload["recommendation_factors"] = factors
+    payload["recommendation_matrix"] = expert_matrix_payload(
+        factors,
+        product_codes=product_codes,
+        product_columns=product_columns,
+        only_signalled_parameters=True,
+    )
+    result["card_payload"] = payload
     return result
 
 

@@ -1,4 +1,5 @@
 from datetime import date
+from uuid import UUID
 
 from sqlalchemy import select
 
@@ -12,7 +13,7 @@ from app.persistence.models import (
     SourceObservation,
     SyntheticClient,
 )
-from app.services.card_service import generate_cards
+from app.services.card_service import generate_cards, get_card
 from app.services.synthetic_seed import generate_seed_package, load_seed_package
 
 
@@ -45,6 +46,47 @@ def test_cards_include_verified_facts_and_keep_product_state_separate(db_session
         for fact in card["card_payload"]["facts"]
         for evidence in fact["evidence"]
     )
+
+
+def test_card_detail_includes_expert_matrix_with_company_signals(db_session):
+    snapshot = seeded_latest_snapshot(db_session)
+    run = generate_cards(db_session, snapshot.snapshot_id)
+
+    detail = get_card(db_session, UUID(run["cards"][0]["card_id"]))
+
+    assert detail is not None
+    matrix = detail["card_payload"]["recommendation_matrix"]
+    assert len(matrix["families"]) == 1
+    assert matrix["families"][0]["code"] == "dms"
+    assert matrix["parameters"]
+    assert all(item["signals"] for item in matrix["parameters"])
+    assert any("profile" in item["signals"] for item in matrix["parameters"])
+
+
+def test_card_detail_adds_gigachat_proposals_to_the_expert_matrix(db_session):
+    snapshot = seeded_latest_snapshot(db_session)
+    run = generate_cards(db_session, snapshot.snapshot_id)
+    card_id = UUID(run["cards"][0]["card_id"])
+    card = db_session.get(EvidenceCard, card_id)
+    payload = dict(card.card_payload)
+    payload["facts"] = [
+        *payload.get("facts", []),
+        {"kind": "note", "values": ["Компания владеет недвижимостью"]},
+    ]
+    payload["agent_analysis"] = {
+        "proposals": [{"product_code": "NBS-INS-11", "product_name": "Недвижимость"}],
+    }
+    card.card_payload = payload
+    db_session.flush()
+
+    detail = get_card(db_session, card_id)
+
+    assert detail is not None
+    matrix = detail["card_payload"]["recommendation_matrix"]
+    assert [column["code"] for column in matrix["families"]] == ["dms", "NBS-INS-11"]
+    property_parameter = next(item for item in matrix["parameters"] if item["parameter"] == "Недвижимость и ОС")
+    assert property_parameter["signals"] == ["manager_note"]
+    assert property_parameter["scores"]["NBS-INS-11"] == 3
 
 
 def test_unverified_evidence_is_visible_but_never_becomes_a_confirmed_fact(db_session):

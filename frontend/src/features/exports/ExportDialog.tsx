@@ -4,16 +4,22 @@ import type { DemoRole } from "../coverage/DemoRoleSwitcher";
 import { exportGraph } from "../coverage/graph/exportGraph";
 import { ReportHistory } from "./ReportHistory";
 
-const GRAPH_FIELDS = ["group", "client_name", "present", "absent", "disconnected", "unknown", "total", "known_count", "observed_share", "context_products"];
+const GRAPH_FIELDS = ["group", "client_name", "present", "absent", "disconnected", "unknown", "not_observed", "total", "known_count", "observed_share", "context_products"];
 const REPORT_OPTIONS = [
   { code: "snapshot", label: "Дата и версия среза", description: "Идентификатор и версия исходных данных." },
   { code: "applied_filters", label: "Фильтры и продукты", description: "Выбранные продукты и фильтры компаний." },
-  { code: "product_summary", label: "Сводка по продуктам", description: "Состояния, известные статусы и доля среди известных." },
-  { code: "product_states", label: "Матрица статусов", description: "Строка компании × столбец продукта." },
-  { code: "product_recommendations", label: "Продукты для обсуждения", description: "По каждой компании: что предложить, почему и какой вопрос уточнить." },
-  { code: "company_briefs", label: "Подробно по каждой компании", description: "Отдельный блок: профиль, продукты, предложения, заметки и сохранённый анализ ИИ." },
-  { code: "company_profile", label: "Поля витрины компаний", description: "Выбери столбцы профиля, которые попадут в выгрузку." },
-  { code: "manager_notes", label: "Заметки менеджера", description: "Сохранённые заметки для того же среза и набора фильтров." },
+  { code: "dms_counts", label: "Состояния ДМС", description: "Количество компаний по каждому состоянию." },
+  { code: "dms_share", label: "Доля ДМС", description: "Доля подключения только среди известных статусов." },
+  { code: "product_summary", label: "Сводка по продуктам", description: "Состояния, неизвестные записи и доля подключения." },
+  { code: "distribution", label: "Сравнение групп", description: "Продукты и статусы по региональным центрам." },
+  { code: "product_states", label: "Матрица статусов", description: "Подробная таблица: компания × выбранный продукт." },
+  { code: "product_intersections", label: "Пересечения продуктов", description: "Совместное наличие и явные разрывы; требует 2+ продуктов." },
+  { code: "product_recommendations", label: "Темы для обсуждения", description: "Основание, сопоставимые компании и вопрос для проверки." },
+  { code: "recommendation_matrix", label: "Экспертная матрица значимости", description: "Веса выбранных продуктовых семейств; показываются параметры с сигналом в выборке." },
+  { code: "company_profile", label: "Поля компаний", description: "Выбери столбцы профиля, которые попадут в выгрузку." },
+  { code: "company_briefs", label: "Досье компаний", description: "Профиль, статусы, заметки, факты и сохранённый анализ ИИ." },
+  { code: "manager_notes", label: "Заметки КМ из среза", description: "Подтверждённые заметки, связанные с компаниями этого среза." },
+  { code: "card_feedback", label: "Обратная связь по карточкам", description: "Решения и комментарии по ранее сформированным карточкам." },
 ] as const;
 const COMPANY_FIELD_OPTIONS = [
   { code: "source_client_id", label: "ID компании" },
@@ -26,7 +32,7 @@ const COMPANY_FIELD_OPTIONS = [
   { code: "employee_count", label: "Численность" },
   { code: "is_active", label: "Активность клиента" },
 ] as const;
-const DEFAULT_REPORT_FIELDS = REPORT_OPTIONS.filter((item) => item.code !== "company_briefs").map((item) => item.code);
+const OVERVIEW_FIELDS = ["snapshot", "applied_filters", "product_summary", "distribution", "product_recommendations", "recommendation_matrix"];
 const DEFAULT_COMPANY_FIELDS = COMPANY_FIELD_OPTIONS.map((item) => item.code);
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -63,7 +69,7 @@ export function ExportDialog({
 }) {
   const [reportFormat, setReportFormat] = useState<ReportFormat>("xlsx");
   const [graphFormat, setGraphFormat] = useState<"png" | "svg" | "pdf" | "pptx">("png");
-  const [selectedFields, setSelectedFields] = useState<string[]>([...DEFAULT_REPORT_FIELDS]);
+  const [selectedFields, setSelectedFields] = useState<string[]>([...OVERVIEW_FIELDS]);
   const [selectedCompanyFields, setSelectedCompanyFields] = useState<string[]>([...DEFAULT_COMPANY_FIELDS]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -71,6 +77,20 @@ export function ExportDialog({
   const [historyRefresh, setHistoryRefresh] = useState(0);
 
   const currentFilters = filterSummary?.length ? filterSummary : ["Все компании выбранного среза"];
+  const selectedProductCount = Array.isArray(filters.product_codes)
+    ? filters.product_codes.filter((item): item is string => typeof item === "string").length
+    : 1;
+  const canCompareProducts = selectedProductCount >= 2;
+
+  function applyPreset(preset: "overview" | "tables" | "briefs") {
+    const tableFields = ["product_states", ...(canCompareProducts ? ["product_intersections"] : [])];
+    const briefFields = ["company_profile", "company_briefs", "manager_notes", "card_feedback"];
+    setSelectedFields([
+      ...OVERVIEW_FIELDS,
+      ...(preset === "tables" || preset === "briefs" ? tableFields : []),
+      ...(preset === "briefs" ? briefFields : []),
+    ]);
+  }
 
   function toggleReportField(field: string) {
     setSelectedFields((current) => current.includes(field) ? current.filter((item) => item !== field) : [...current, field]);
@@ -128,7 +148,7 @@ export function ExportDialog({
         <div><p className="eyebrow">Срез {snapshotDate ?? snapshotId.slice(0, 8)}</p><h2 id="exports-title">Экспорт текущей выборки</h2></div>
         <span className="data-badge">СИНТЕТИЧЕСКИЕ ДАННЫЕ</span>
       </div>
-      <p className="export-lead">Excel содержит сводку по каждому выбранному продукту и полную матрицу «компания × продукт». Фильтры и набор продуктов совпадают с текущим экраном.</p>
+      <p className="export-lead">Собери отчёт под задачу встречи: короткий обзор, таблицы или досье. Во всех форматах сохраняются выбранные фильтры; неизвестный статус не подменяется отсутствием продукта.</p>
 
       <div className="export-filter-summary" aria-label="Активные фильтры отчёта">
         <div><span>Активные фильтры</span><strong>{currentFilters.length === 1 && currentFilters[0].startsWith("Все компании") ? "Без дополнительных фильтров" : currentFilters.join(" · ")}</strong></div>
@@ -142,17 +162,30 @@ export function ExportDialog({
           {(["pptx", "pdf", "xlsx"] as const).map((format) => (
             <button type="button" key={format} aria-pressed={reportFormat === format} onClick={() => setReportFormat(format)}>
               <strong>{format === "xlsx" ? "Excel" : format.toUpperCase()}</strong>
-              <span>{format === "pptx" ? "Слайд для презентации" : format === "pdf" ? "Готовый лист отчёта" : "Сводка и полная таблица"}</span>
+              <span>{format === "pptx" ? "Презентация с выводами и графиками" : format === "pdf" ? "Многостраничный отчёт для чтения" : "Книга с фильтруемыми таблицами"}</span>
             </button>
           ))}
         </div>
 
         <fieldset className="export-field-picker">
-          <legend>Выбери, что включить в отчёт</legend>
+          <legend>Содержание отчёта</legend>
+          <div className="export-presets" role="group" aria-label="Готовые наборы разделов">
+            <button type="button" onClick={() => applyPreset("overview")}>Краткий обзор</button>
+            <button type="button" onClick={() => applyPreset("tables")}>Обзор + таблицы</button>
+            <button type="button" onClick={() => applyPreset("briefs")}>Досье компаний</button>
+          </div>
           <div className="export-field-grid">
             {REPORT_OPTIONS.map((item) => (
-              <label className={`export-field-option${selectedFields.includes(item.code) ? " is-selected" : ""}`} key={item.code}>
-                <input type="checkbox" checked={selectedFields.includes(item.code)} onChange={() => toggleReportField(item.code)} />
+              <label
+                className={`export-field-option${selectedFields.includes(item.code) ? " is-selected" : ""}${item.code === "product_intersections" && !canCompareProducts ? " is-disabled" : ""}`}
+                key={item.code}
+              >
+                <input
+                  type="checkbox"
+                  checked={selectedFields.includes(item.code)}
+                  disabled={item.code === "product_intersections" && !canCompareProducts}
+                  onChange={() => toggleReportField(item.code)}
+                />
                 <span><strong>{item.label}</strong><small>{item.description}</small></span>
               </label>
             ))}
@@ -165,7 +198,14 @@ export function ExportDialog({
               ))}</div>
             </fieldset>
           )}
-          <p className="field-hint">Excel добавит отдельные листы и полные таблицы. PDF и PPTX включат отмеченные разделы. «Нет записи» и «Статус не указан» не считаются отсутствием продукта.</p>
+          <p className="field-hint">
+            {reportFormat === "xlsx"
+              ? "Excel создаст отдельные листы, фильтры и форматированные таблицы."
+              : reportFormat === "pdf"
+                ? "PDF разложит длинные таблицы на страницы и выделит сводные показатели."
+                : "PPTX соберёт титульный слайд, обзор и отдельные слайды для выбранных разделов."}
+            {" "}«Нет записи» и «Статус не указан» не считаются отсутствием продукта.
+          </p>
         </fieldset>
         <div className="export-includes"><span>Выбрано разделов</span><strong>{selectedFields.length}{selectedFields.includes("company_profile") ? ` · полей компании ${selectedCompanyFields.length}` : ""}</strong></div>
         <button className="button button-primary export-report-button" type="button" disabled={loading || !filtersHash || selectedFields.length === 0 || (selectedFields.includes("company_profile") && selectedCompanyFields.length === 0)} onClick={() => void createSelectedReport()}>
@@ -181,6 +221,15 @@ export function ExportDialog({
           </select></label>
           <button type="button" className="button button-secondary" disabled={loading || !filtersHash} onClick={() => void exportCurrentGraph()}>{loading ? "Готовлю…" : "Скачать граф"}</button>
         </div>
+        <p className="field-hint">
+          {graphFormat === "svg"
+              ? "Векторный масштабируемый граф — удобно увеличивать и вставлять в документы."
+              : graphFormat === "png"
+                ? "Компактный растровый обзор со статусами; для увеличения и всех компаний лучше SVG, PDF или PPTX."
+              : graphFormat === "pdf"
+                ? "Печатный обзор графа с отдельными таблицами компаний по группам."
+                : "Слайды с диаграммой состояний и читаемыми списками компаний."}
+        </p>
       </details>
 
       {error && <p role="alert" className="notice notice-error">{error}</p>}

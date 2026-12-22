@@ -1,6 +1,11 @@
 import json
+from threading import Event
 from types import SimpleNamespace
+from uuid import uuid4
 
+import pytest
+
+from app.api.v1 import cards as cards_api
 from app.services import agent_tools, company_agent
 
 
@@ -26,6 +31,32 @@ def test_direct_status_does_not_turn_missing_record_into_absence(monkeypatch):
     assert "наличие и отсутствие не подтверждены" in result["summary"]
     assert result["model"] == "Данные среза"
     assert result["trace"][0]["tool"] == "get_product_catalog_and_states"
+
+
+def test_company_agent_stops_when_its_generation_is_cancelled(monkeypatch):
+    context = _context()
+    monkeypatch.setattr(company_agent.AgentContext, "load", lambda *args: context)
+    cancelled = Event()
+    cancelled.set()
+
+    with pytest.raises(company_agent.AgentCancelled):
+        company_agent.run_company_agent(None, context.card, cancel_event=cancelled)
+
+
+def test_generation_cancellation_is_race_safe_before_and_during_registration():
+    card_id = uuid4()
+    early_generation_id = uuid4()
+    active_generation_id = uuid4()
+
+    assert cards_api._request_generation_cancel(card_id, early_generation_id)
+    early_event = cards_api._register_generation_event(card_id, early_generation_id)
+    assert early_event.is_set()
+    cards_api._finish_generation_event(card_id, early_generation_id, early_event)
+
+    active_event = cards_api._register_generation_event(card_id, active_generation_id)
+    assert cards_api._request_generation_cancel(card_id, active_generation_id)
+    assert active_event.is_set()
+    cards_api._finish_generation_event(card_id, active_generation_id, active_event)
 
 
 def test_public_search_uses_labeled_official_cache_when_network_fails(monkeypatch):
@@ -341,3 +372,61 @@ def test_peer_comparison_exposes_state_breakdown_instead_of_treating_missing_as_
     assert result["state_counts"] == {"present": 1, "absent": 1, "disconnected": 0, "unknown": 0, "not_observed": 1}
     assert result["observed_count"] == 2
     assert "не означают отсутствие" in result["note"]
+    assert result["similar_groups"]
+    assert any(group["present_count"] == 1 for group in result["similar_groups"])
+    assert "эвристика" in result["similarity_note"]
+
+
+def test_company_profile_tool_exposes_matrix_factors_and_similar_recommendations():
+    company = {
+        "client_id": "client-1", "source_client_id": "DEMO-001", "display_name": "Компания",
+        "segment": "СБ", "activity_type": "Машиностроение", "city": "Санкт-Петербург",
+        "region": "Санкт-Петербургский", "employee_count": 310,
+        "product_states": {"NBS-DMS": {"name": "ДМС", "state": "absent"}},
+    }
+    peer = {
+        "client_id": "client-2", "source_client_id": "DEMO-002", "display_name": "Похожая",
+        "segment": "СБ", "activity_type": "Машиностроение", "city": "Санкт-Петербург",
+        "region": "Санкт-Петербургский", "employee_count": 300,
+        "product_states": {"NBS-DMS": {"name": "ДМС", "state": "present"}},
+    }
+    card = SimpleNamespace(
+        client_id="client-1", snapshot_id="snapshot-1",
+        card_payload={
+            "profile": {key: company[key] for key in ("activity_type", "city", "region", "employee_count")},
+            "facts": [{"kind": "note", "values": ["Готовы рассмотреть ДМС; фактический штат 310 чел."]}],
+            "product_recommendations": [],
+        },
+    )
+    context = SimpleNamespace(
+        card=card, company=company, clients=[company, peer],
+        catalog=[{"code": "NBS-DMS", "name": "ДМС", "kind": "nbs", "category": "Страхование"}],
+    )
+    result = agent_tools.execute_tool(context, "get_company_profile", {})
+    assert {item["parameter"] for item in result["recommendation_factors"]["observable_in_slice"]} >= {
+        "Отрасль", "География бизнеса", "Численность персонала",
+    }
+    assert result["recommendations"][0]["similarity_percent"] == 100
+    assert result["recommendations"][0]["reason"].startswith("Похожа на группу")
+
+
+def test_catalog_tool_marks_expert_family():
+    context = _context()
+    context.catalog = [
+        {"code": "NBS-DMS", "name": "ДМС", "kind": "nbs", "category": "Страхование"},
+        {"code": "BANK-GUARANTEE", "name": "БГ", "kind": "bank", "category": "Банковские"},
+    ]
+    result = agent_tools.execute_tool(context, "get_product_catalog_and_states", {})
+    assert {item["code"]: item["expert_family"] for item in result["products"]} == {
+        "NBS-DMS": "ДМС",
+        "BANK-GUARANTEE": None,
+    }
+
+
+def test_agent_prompt_contains_km_recommendation_system():
+    guide = company_agent._RECOMMENDATION_GUIDE
+    assert "КОМУ — ЧТО — ПОЧЕМУ" in guide
+    assert "КТО ПОХОЖ НА ГРУППУ" in guide
+    assert "Автопарк" in guide
+    assert "Зарплатный проект" in guide
+    assert "не выдумывай ФОТ" in guide

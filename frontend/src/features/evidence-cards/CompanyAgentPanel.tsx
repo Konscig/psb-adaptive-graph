@@ -66,7 +66,7 @@ export function CompanyAgentPanel({
   useEffect(() => {
     let active = true;
     const currentInitial = initialRef.current;
-    const saved = currentInitial?.agent_version === "9" ? currentInitial : undefined;
+    const saved = currentInitial?.agent_version === "10" ? currentInitial : undefined;
     setAnalysis(saved); setMessages([]); setOpenedRun(null); setError("");
     void fetchAgentRuns(cardId).then((value) => { if (active) setRuns(value.items); }).catch(() => { if (active) setRuns([]); });
     return () => { active = false; };

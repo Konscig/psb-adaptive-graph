@@ -23,7 +23,11 @@ def test_report_preserves_selected_fields_snapshot_filter_and_prior_file(api_cli
     from app.services import report_service
 
     monkeypatch.setattr(settings, "storage_dir", tmp_path)
-    monkeypatch.setattr(report_service, "render_report", lambda payload, output_format: b"%PDF-1.7\nsynthetic test report")
+    rendered_payload = {}
+    def fake_render(payload, output_format):
+        rendered_payload.update(payload)
+        return b"%PDF-1.7\nsynthetic test report"
+    monkeypatch.setattr(report_service, "render_report", fake_render)
     snapshot = load_snapshot(db_session)
     selection = select_coverage_clients(db_session, snapshot.snapshot_id, filters={})
     headers = {**local_headers(), "Content-Type": "application/json"}
@@ -36,7 +40,7 @@ def test_report_preserves_selected_fields_snapshot_filter_and_prior_file(api_cli
             "filters": {},
             "filters_hash": selection.filters_hash,
             "format": "pdf",
-            "selected_fields": ["snapshot", "dms_counts", "distribution"],
+            "selected_fields": ["snapshot", "dms_counts", "distribution", "recommendation_matrix"],
         },
     )
 
@@ -44,7 +48,11 @@ def test_report_preserves_selected_fields_snapshot_filter_and_prior_file(api_cli
     report = create.json()
     assert report["format"] == "pdf"
     assert report["synthetic_label"] == "SYNTHETIC DATA"
-    assert report["selected_fields"] == ["snapshot", "dms_counts", "distribution"]
+    assert report["selected_fields"] == ["snapshot", "dms_counts", "distribution", "recommendation_matrix"]
+    matrix = rendered_payload["field_values"]["recommendation_matrix"]
+    assert [family["code"] for family in matrix["families"]] == ["dms"]
+    assert matrix["parameters"]
+    assert all(row["signals"] for row in matrix["parameters"])
     assert report["filters_hash"] == selection.filters_hash
     assert report["snapshot_versions"][0]["snapshot_id"] == str(snapshot.snapshot_id)
     assert len(report["content_sha256"]) == 64

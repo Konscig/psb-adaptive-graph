@@ -12,6 +12,7 @@ are never treated as sales gaps.
 from typing import Any
 
 from app.services.product_catalog import product_guide
+from app.services.recommendation_framework import build_similar_groups
 
 
 def recommend_products(
@@ -49,7 +50,23 @@ def recommend_products(
         shared_codes = sorted(set().union(*(shared for _, shared in supporting)))
         shared_names = [states[item]["name"] for item in shared_codes]
         profile_basis = [label for label, field in (("сегмент", "segment"), ("вид деятельности", "activity_type")) if client.get(field)]
-        if present:
+        groups = build_similar_groups(client, peers, code, limit=None)
+        best_group = next((group for group in groups if group["present_count"] > 0), None)
+        if best_group is not None:
+            percent = best_group["similarity_percent"]
+            group_counts = (
+                f"продукт подключён у {best_group['present_count']} "
+                f"из {best_group['comparable_count']} компаний группы"
+            )
+            if percent >= 50:
+                group_prefix = f"Похожа на группу «{best_group['group_short']}» (сходство {percent}%): {group_counts}"
+            else:
+                group_prefix = f"В сопоставимой группе «{best_group['group_short']}» (сходство {percent}%) {group_counts}"
+            if present:
+                reason = f"{group_prefix}; с клиентом пересекается портфель: {', '.join(shared_names)}."
+            else:
+                reason = f"{group_prefix}; у клиента в срезе он не подключён."
+        elif present:
             reason = (
                 f"У {len(supporting)} из {len(comparable)} сопоставимых компаний продукт подключён; "
                 f"с клиентом пересекается портфель: {', '.join(shared_names)}."
@@ -68,6 +85,9 @@ def recommend_products(
             "peer_count": len(comparable),
             "support_count": len(supporting),
             "peer_ids": [peer["source_client_id"] for peer, _ in supporting[:5]],
+            "similarity_percent": best_group["similarity_percent"] if best_group else None,
+            "similar_group": best_group["group"] if best_group else None,
+            "shared_features": best_group["shared_features"] if best_group else [],
             "reason": reason,
             "profile_basis": profile_basis,
             "next_step": "Проверить потребность и актуальность статуса с менеджером клиента.",

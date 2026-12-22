@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { analyzeCard, createCardRun, fetchCard, type AgentAnswer, type CardRun, type EvidenceCard, type ProductState } from "../../api/cards";
+import { analyzeCard, cancelCardAnalysis, createCardRun, fetchCard, type AgentAnswer, type CardRun, type EvidenceCard, type ProductState } from "../../api/cards";
 import type { Snapshot } from "../../api/imports";
 import type { DemoRole } from "../coverage/DemoRoleSwitcher";
 import { CardFeedbackForm } from "./CardFeedbackForm";
 import { CompanyAgentPanel } from "./CompanyAgentPanel";
 import { CompanyEditModal } from "./CompanyEditModal";
+import { RecommendationMatrix } from "./RecommendationMatrix";
 import { recordInteraction } from "../journal/interactionEvents";
 
 const STATE_LABELS: Record<ProductState, { label: string; tone: string }> = {
@@ -27,6 +28,7 @@ const FACT_LABELS: Record<string, string> = {
 const factLabel = (kind: string) => FACT_LABELS[kind] ?? "Сведение из источника";
 
 type CardAiStatus = "idle" | "pending" | "generating" | "done" | "partial" | "error";
+type ActiveGeneration = { controller: AbortController; cardId: string; generationId: string };
 
 const AI_STATUS_TEXT: Record<CardAiStatus, string> = {
   idle: "Рекомендации GigaChat ещё не сгенерированы",
@@ -36,6 +38,11 @@ const AI_STATUS_TEXT: Record<CardAiStatus, string> = {
   partial: "GigaChat вернул неполный ответ",
   error: "Ошибка генерации рекомендаций",
 };
+
+function signalGenerationCancellation(active: ActiveGeneration) {
+  void cancelCardAnalysis(active.cardId, active.generationId).catch(() => undefined);
+  active.controller.abort();
+}
 
 function AiIndicator({ status }: { status: CardAiStatus }) {
   const loading = status === "generating" || status === "pending";
@@ -113,12 +120,17 @@ export function EvidenceCardPanel({
   const [editOpen, setEditOpen] = useState(false);
   const requestSeq = useRef(0);
   const generationSeq = useRef(0);
+  const generationAbortRef = useRef<ActiveGeneration | null>(null);
   const listRef = useRef<HTMLElement | null>(null);
+  const selectedCardRef = useRef<EvidenceCard | null>(null);
+  selectedCardRef.current = selected;
   const focusRef = useRef(focusClientId);
   focusRef.current = focusClientId;
   const filterKey = useMemo(() => JSON.stringify(filters), [filters]);
 
   useEffect(() => {
+    if (generationAbortRef.current) signalGenerationCancellation(generationAbortRef.current);
+    generationAbortRef.current = null;
     const requestId = ++requestSeq.current;
     const generationId = ++generationSeq.current;
     setRun(null);
@@ -158,6 +170,8 @@ export function EvidenceCardPanel({
     return () => {
       requestSeq.current += 1;
       generationSeq.current += 1;
+      if (generationAbortRef.current) signalGenerationCancellation(generationAbortRef.current);
+      generationAbortRef.current = null;
     };
   }, [snapshotId, filterKey]);
 
@@ -214,7 +228,7 @@ export function EvidenceCardPanel({
   }
 
   function isReady(answer?: AgentAnswer): boolean {
-    return Boolean(answer && answer.agent_version === "9" && answer.status === "succeeded");
+    return Boolean(answer && answer.agent_version === "10" && answer.status === "succeeded");
   }
 
   function aiStatus(card: EvidenceCard): CardAiStatus {
@@ -222,13 +236,18 @@ export function EvidenceCardPanel({
     const explicit = generationStatuses[card.card_id];
     if (explicit) return explicit;
     const answer = savedAnalysis(card);
-    if (answer?.agent_version === "9") return answer.status === "succeeded" ? "done" : "partial";
+    if (answer?.agent_version === "10") return answer.status === "succeeded" ? "done" : "partial";
     return "idle";
   }
 
   async function runCards(cards: EvidenceCard[], force: boolean) {
     const seq = generationSeq.current;
     if (!cards.length) return;
+    const controller = new AbortController();
+    const generationId = crypto.randomUUID();
+    const previousStatuses = { ...generationStatuses };
+    const previousErrors = { ...generationErrors };
+    generationAbortRef.current = { controller, cardId: cards[0].card_id, generationId };
     setGenerationRunning(true);
     setGenerationCurrentId(null);
     setGenerationNotice("");
@@ -245,14 +264,27 @@ export function EvidenceCardPanel({
     });
     let done = 0;
     let failed = 0;
+    const processed = new Set<string>();
     for (const card of cards) {
-      if (seq !== generationSeq.current) return;
+      if (seq !== generationSeq.current || controller.signal.aborted) break;
       setGenerationCurrentId(card.card_id);
       setGenerationStatuses((previous) => ({ ...previous, [card.card_id]: "generating" }));
       try {
-        const answer = await analyzeCard(card.card_id, force);
+        generationAbortRef.current = { controller, cardId: card.card_id, generationId };
+        const answer = await analyzeCard(card.card_id, force, controller.signal, generationId);
         if (seq !== generationSeq.current) return;
+        processed.add(card.card_id);
         setAgentResults((previous) => ({ ...previous, [card.card_id]: answer }));
+        if (selectedCardRef.current?.card_id === card.card_id) {
+          try {
+            const refreshedCard = await fetchCard(card.card_id);
+            if (seq === generationSeq.current) {
+              setSelected((current) => current?.card_id === card.card_id ? refreshedCard : current);
+            }
+          } catch {
+            // Keep the existing card detail if its matrix refresh fails.
+          }
+        }
         if (answer.status === "succeeded") {
           setGenerationStatuses((previous) => ({ ...previous, [card.card_id]: "done" }));
         } else {
@@ -265,6 +297,8 @@ export function EvidenceCardPanel({
         }
       } catch (reason) {
         if (seq !== generationSeq.current) return;
+        if (controller.signal.aborted) break;
+        processed.add(card.card_id);
         failed += 1;
         const message = reason instanceof Error ? reason.message : "Не удалось получить рекомендации";
         setGenerationStatuses((previous) => ({ ...previous, [card.card_id]: "error" }));
@@ -275,11 +309,34 @@ export function EvidenceCardPanel({
       setGenerationProgress({ done, total: cards.length });
     }
     if (seq !== generationSeq.current) return;
+    if (controller.signal.aborted) {
+      setGenerationStatuses((previous) => {
+        const next = { ...previous };
+        for (const card of cards) {
+          if (processed.has(card.card_id)) continue;
+          if (previousStatuses[card.card_id]) next[card.card_id] = previousStatuses[card.card_id];
+          else delete next[card.card_id];
+        }
+        return next;
+      });
+      setGenerationErrors((previous) => {
+        const next = { ...previous };
+        for (const card of cards) {
+          if (processed.has(card.card_id)) continue;
+          if (previousErrors[card.card_id]) next[card.card_id] = previousErrors[card.card_id];
+          else delete next[card.card_id];
+        }
+        return next;
+      });
+    }
     setGenerationRunning(false);
     setGenerationCurrentId(null);
-    setGenerationNotice(failed
-      ? `Генерация завершена: готово ${done - failed} из ${done}, неполных или с ошибкой — ${failed}.`
-      : `Рекомендации готовы: ${done}.`);
+    if (generationAbortRef.current?.controller === controller) generationAbortRef.current = null;
+    setGenerationNotice(controller.signal.aborted
+      ? `Генерация остановлена: обработано ${done} из ${cards.length}. Остальные карточки не запускались.`
+      : failed
+        ? `Генерация завершена: готово ${done - failed} из ${done}, неполных или с ошибкой — ${failed}.`
+        : `Рекомендации готовы: ${done}.`);
   }
 
   function startGeneration() {
@@ -296,6 +353,19 @@ export function EvidenceCardPanel({
       ? [selectedPending, ...pending.filter((card) => card.card_id !== selectedPending.card_id)]
       : pending;
     void runCards(ordered, false);
+  }
+
+  function startSelectedGeneration() {
+    if (!selected || loading || generationRunning) return;
+    if (isReady(savedAnalysis(selected))) {
+      setGenerationNotice("Рекомендации для выбранной компании уже готовы.");
+      return;
+    }
+    void runCards([selected], false);
+  }
+
+  function cancelGeneration() {
+    if (generationAbortRef.current) signalGenerationCancellation(generationAbortRef.current);
   }
 
   function retryCard(cardId: string) {
@@ -344,16 +414,36 @@ export function EvidenceCardPanel({
         <div><p className="eyebrow">Текущий срез · выбранные продукты</p><h2 id="evidence-cards-title">Карточки компаний и оснований</h2></div>
         <div className="cards-generation-controls">
           {run && <span className="cards-generation-summary">GigaChat: {readyCount} из {run.card_count} готовы</span>}
-          <button
-            className="button button-primary cards-generate-button"
-            type="button"
-            onClick={() => void startGeneration()}
-            disabled={!run || loading || generationRunning}
-          >
-            {generationRunning
-              ? <><span className="ui-spinner" aria-hidden="true" />Генерирую… {generationProgress.done} из {generationProgress.total}</>
-              : "Сгенерировать рекомендации"}
-          </button>
+          {generationRunning ? (
+            <>
+              <button className="button button-primary cards-generate-button" type="button" disabled>
+                <span className="ui-spinner" aria-hidden="true" />
+                Генерирую… {generationProgress.done} из {generationProgress.total}
+              </button>
+              <button className="button button-secondary" type="button" onClick={cancelGeneration}>
+                Отменить генерацию
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="button button-primary cards-generate-button"
+                type="button"
+                onClick={() => void startGeneration()}
+                disabled={!run || loading}
+              >
+                Сгенерировать рекомендации
+              </button>
+              <button
+                className="button button-secondary"
+                type="button"
+                onClick={startSelectedGeneration}
+                disabled={!selected || loading || (selected != null && isReady(savedAnalysis(selected)))}
+              >
+                Сгенерировать только эту карточку
+              </button>
+            </>
+          )}
         </div>
       </div>
       <p className="field-hint">Компании загружаются сразу. Рекомендации GigaChat запускаются только по кнопке; индикатор на карточках показывает прогресс.</p>
@@ -419,6 +509,7 @@ export function EvidenceCardPanel({
                   {products.length === 0 && <p className="field-hint">Состояния продуктов не сохранены для этой карточки.</p>}
                 </div>
                 <p className="field-hint">«Нет записи» и «Статус не указан» не означают, что продукт отсутствует у клиента.</p>
+                <RecommendationMatrix matrix={selected.card_payload.recommendation_matrix} />
                 <CompanyAgentPanel
                   cardId={selected.card_id}
                   initial={selectedAnalysis}

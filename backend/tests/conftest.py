@@ -34,7 +34,12 @@ def db_session() -> Iterator[Session]:
 
 @pytest.fixture
 def api_client(db_session: Session) -> Iterator[TestClient]:
-    application = create_app()
+    session_factory = sessionmaker(
+        bind=db_session.get_bind(),
+        autoflush=False,
+        expire_on_commit=False,
+    )
+    application = create_app(session_factory=session_factory)
 
     def override_session():
         yield db_session

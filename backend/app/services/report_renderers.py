@@ -61,13 +61,16 @@ def _agent_brief_text(agent: dict[str, Any] | None) -> str:
 
 
 def render_report(payload: dict[str, Any], output_format: str) -> bytes:
-    if output_format == "pdf":
-        return _render_pdf(_report_html(payload))
-    if output_format == "pptx":
-        return _render_report_pptx(payload)
-    if output_format == "xlsx":
-        return _render_report_xlsx(payload)
-    raise ReportRenderError("Unsupported report format")
+    try:
+        from app.services.report_documents import render_report_document
+
+        return render_report_document(payload, output_format)
+    except ReportRenderError:
+        raise
+    except Exception as exc:
+        if output_format not in {"pdf", "pptx", "xlsx"}:
+            raise ReportRenderError("Unsupported report format") from exc
+        raise ReportRenderError(f"{output_format.upper()} report renderer is unavailable") from exc
 
 
 def render_graph_export(payload: dict[str, Any], output_format: str) -> bytes:
@@ -77,7 +80,7 @@ def render_graph_export(payload: dict[str, Any], output_format: str) -> bytes:
     if output_format == "png":
         return _graph_png(payload)
     if output_format == "pdf":
-        return _render_pdf(_graph_html(payload, svg))
+        return _render_pdf(_graph_pdf_html(payload))
     if output_format == "pptx":
         return _render_graph_pptx(payload)
     raise ReportRenderError("Unsupported graph export format")
@@ -86,85 +89,187 @@ def render_graph_export(payload: dict[str, Any], output_format: str) -> bytes:
 def graph_svg(payload: dict[str, Any]) -> str:
     nodes = payload.get("nodes", [])
     if nodes:
+        if not any(node.get("type") == "client" for node in nodes):
+            return _aggregate_graph_svg(payload)
         return _graph_node_svg(payload, nodes)
-    aggregates = payload.get("aggregates", [])
-    selected_fields = payload.get("selected_fields", [])
-    width = 1200
-    row_height = 60
-    height = max(330, 180 + row_height * len(aggregates))
+    return _aggregate_graph_svg(payload)
+
+
+def _graph_filters(payload: dict[str, Any]) -> str:
+    filters = payload.get("applied_filters") or {}
+    labels = {
+        "regional_centers": "регионы",
+        "cities": "города",
+        "segments": "сегменты",
+        "activity_types": "виды деятельности",
+    }
+    parts = [
+        f"{labels[field]}: {', '.join(str(item) for item in filters[field])}"
+        for field in labels
+        if filters.get(field)
+    ]
+    if filters.get("product_codes"):
+        parts.append("продукты: " + ", ".join(str(item) for item in filters["product_codes"]))
+    if filters.get("dms_states"):
+        parts.append("состояния: " + ", ".join(str(item) for item in filters["dms_states"]))
+    if filters.get("is_active") is not None:
+        parts.append("активность: " + ("активные" if filters["is_active"] else "неактивные"))
+    return " · ".join(parts) or "Все компании выбранного среза"
+
+
+def _aggregate_graph_svg(payload: dict[str, Any]) -> str:
+    rows = payload.get("aggregates", [])
+    width = 1440
+    row_height = 88
+    height = max(350, 190 + row_height * len(rows))
+    colors = {
+        "present": "#16866c",
+        "absent": "#d08a35",
+        "disconnected": "#b84d56",
+        "unknown": "#8064a2",
+        "not_observed": "#9aa8b8",
+    }
+    labels = {
+        "present": "Подключён",
+        "absent": "Не подключён",
+        "disconnected": "Отключён",
+        "unknown": "Статус не указан",
+        "not_observed": "Нет записи",
+    }
+    snapshot_date = xml_escape(str(payload.get("snapshot_date", "—")))
+    snapshot_version = xml_escape(str(payload.get("snapshot_version", "—")))
+    filters = xml_escape(_graph_filters(payload)[:52])
+    total = sum(int(row.get("total") or 0) for row in rows)
+    legend = []
+    legend_x = 44
+    for state, label in labels.items():
+        legend.append(
+            f'<rect x="{legend_x}" y="132" width="13" height="13" rx="3" fill="{colors[state]}"/>'
+            f'<text x="{legend_x + 19}" y="143" class="legend">{xml_escape(label)}</text>'
+        )
+        legend_x += 172 if state in {"present", "absent", "disconnected"} else 205
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<rect width="100%" height="100%" fill="#ffffff"/>',
-        '<text x="48" y="54" font-family="sans-serif" font-size="28" font-weight="700" fill="#172b4d">Портфель продуктов компаний</text>',
-        '<text x="48" y="82" font-family="sans-serif" font-size="14" fill="#285b9b">SYNTHETIC DATA</text>',
-        f'<text x="48" y="112" font-family="sans-serif" font-size="14" fill="#52647b">Срез {xml_escape(str(payload.get("snapshot_date", "")))} · версия {payload.get("snapshot_version", "")}</text>',
+        '<defs><linearGradient id="header" x1="0" x2="1"><stop stop-color="#123b5e"/><stop offset="1" stop-color="#1b6172"/></linearGradient></defs>',
+        '<rect width="100%" height="100%" fill="#f6f9fb"/>',
+        '<rect x="24" y="22" width="1392" height="92" rx="16" fill="url(#header)"/>',
+        '<text x="48" y="54" class="title">Покрытие по группам</text>',
+        '<text x="48" y="82" class="meta">Срез {}</text>'.format(f"{snapshot_date} · версия {snapshot_version} · {total} компаний"),
+        '<text x="1030" y="52" class="badge">SYNTHETIC DATA</text>',
+        f'<text x="1030" y="80" class="meta">{filters}</text>',
+        '<text x="48" y="103" class="footnote">Агрегированное распределение состояний · неизвестные статусы и отсутствие записи показаны отдельно</text>',
+        *legend,
+        '<text x="360" y="171" class="axis">Распределение состояний</text>',
+        '<text x="1130" y="171" class="axis">Доля среди известных</text>',
     ]
-    x_positions = {"present": 360, "absent": 520, "disconnected": 680, "unknown": 840, "total": 1000}
-    headers = {"group": "Группа", "present": "Есть", "absent": "Не подключён", "disconnected": "Отключён", "unknown": "Статус не указан", "total": "Всего", "known_count": "Известно", "observed_share": "Доля"}
-    fields = [field for field in selected_fields if field in headers]
-    for field in fields:
-        x = 48 if field == "group" else x_positions.get(field, 1050)
-        lines.append(f'<text x="{x}" y="145" font-family="sans-serif" font-size="13" font-weight="700" fill="#435872">{xml_escape(headers[field])}</text>')
-    for index, row in enumerate(aggregates):
-        y = 180 + index * row_height
-        lines.append(f'<line x1="42" y1="{y + 12}" x2="1150" y2="{y + 12}" stroke="#dce3eb"/>')
-        for field in fields:
-            value = row.get(field)
-            if field == "observed_share" and value is not None:
-                value = f"{value * 100:.1f}%"
-            x = 48 if field == "group" else x_positions.get(field, 1050)
-            lines.append(f'<text x="{x}" y="{y}" font-family="sans-serif" font-size="14" fill="#172b4d">{xml_escape(str(value if value is not None else "—"))}</text>')
-    lines.append('</svg>')
+    for index, row in enumerate(rows):
+        y = 186 + index * row_height
+        group = xml_escape(str(row.get("group", "Не указано")))
+        group_total = max(0, int(row.get("total") or 0))
+        known = max(0, int(row.get("known_count") or 0))
+        share = row.get("observed_share")
+        lines.extend([
+            f'<rect x="34" y="{y}" width="1372" height="70" rx="10" fill="#ffffff" stroke="#e0e8ee"/>',
+            f'<text x="52" y="{y + 28}" class="group">{group}</text>',
+            f'<text x="52" y="{y + 49}" class="sub">{group_total} компаний · {known} с известным статусом</text>',
+            f'<rect x="350" y="{y + 23}" width="690" height="23" rx="6" fill="#e9eef2"/>',
+        ])
+        offset = 0.0
+        for state in labels:
+            count = max(0, int(row.get(state) or 0))
+            segment_width = 690 * count / group_total if group_total else 0
+            if segment_width > 0:
+                lines.append(
+                    f'<rect x="{350 + offset:.1f}" y="{y + 23}" width="{segment_width:.1f}" height="23" '
+                    f'fill="{colors[state]}"/>'
+                )
+                if segment_width > 28:
+                    lines.append(
+                        f'<text x="{350 + offset + segment_width / 2:.1f}" y="{y + 39}" '
+                        f'text-anchor="middle" class="bar-label">{count}</text>'
+                    )
+                offset += segment_width
+        lines.extend([
+            f'<text x="1072" y="{y + 39}" class="share">{("—" if share is None else f"{share * 100:.1f}%")}</text>',
+            f'<text x="1180" y="{y + 39}" class="sub">{int(row.get("present") or 0)} / {known}</text>',
+        ])
+    lines.extend([
+        '<style>.title{font:700 25px Arial,sans-serif;fill:#fff}.meta{font:12px Arial,sans-serif;fill:#d7e5ef}.badge{font:700 11px Arial,sans-serif;fill:#a7d6c6}.footnote{font:10px Arial,sans-serif;fill:#a7d6c6}.legend{font:11px Arial,sans-serif;fill:#4c6378}.axis{font:700 11px Arial,sans-serif;fill:#74869a}.group{font:700 15px Arial,sans-serif;fill:#173c58}.sub{font:11px Arial,sans-serif;fill:#75879a}.share{font:700 17px Arial,sans-serif;fill:#176c60}.bar-label{font:700 10px Arial,sans-serif;fill:#fff}</style>',
+        '</svg>',
+    ])
     return "".join(lines)
 
 
 def _graph_node_svg(payload: dict[str, Any], nodes: list[dict[str, Any]]) -> str:
     width = 1500
     positions, height = _node_layout(nodes, width)
-    state_cues = {"present": "✓", "absent": "−", "disconnected": "↘", "unknown": "?"}
-    state_fills = {"present": "#d7f0e5", "absent": "#e8edf4", "disconnected": "#fff0d8", "unknown": "#f0e9fa"}
-    node_by_id = {node["id"]: node for node in nodes}
+    state_cues = {"present": "✓", "absent": "−", "disconnected": "↘", "unknown": "?", "not_observed": "∅"}
+    state_fills = {
+        "present": "#d7f0e5", "absent": "#e8edf4", "disconnected": "#fff0d8",
+        "unknown": "#f0e9fa", "not_observed": "#e8edf1",
+    }
+    state_labels = {
+        "present": ("Подключён", "#16866c"),
+        "absent": ("Не подключён", "#d08a35"),
+        "disconnected": ("Отключён", "#b84d56"),
+        "unknown": ("Статус не указан", "#8064a2"),
+        "not_observed": ("Нет записи", "#9aa8b8"),
+    }
+    filters = _graph_filters(payload)
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<rect width="100%" height="100%" fill="#ffffff"/>',
-        '<text x="32" y="42" font-family="sans-serif" font-size="24" font-weight="700" fill="#172b4d">Граф продуктов компаний</text>',
-        '<text x="32" y="66" font-family="sans-serif" font-size="13" fill="#285b9b">SYNTHETIC DATA · СИНТЕТИЧЕСКИЕ ДАННЫЕ</text>',
-        f'<text x="32" y="91" font-family="sans-serif" font-size="12" fill="#52647b">Срез {xml_escape(str(payload.get("snapshot_date", "")))} · версия {payload.get("snapshot_version", "")} · фильтры {xml_escape(str(payload.get("filters_hash", "")))}</text>',
+        '<defs><linearGradient id="graph-header" x1="0" x2="1"><stop stop-color="#123b5e"/><stop offset="1" stop-color="#1b6172"/></linearGradient></defs>',
+        '<rect width="100%" height="100%" fill="#f6f9fb"/>',
+        '<rect x="20" y="16" width="1460" height="104" rx="14" fill="url(#graph-header)"/>',
+        '<text x="42" y="49" font-family="Arial,sans-serif" font-size="24" font-weight="700" fill="#ffffff">Граф портфеля компаний</text>',
+        '<text x="42" y="74" font-family="Arial,sans-serif" font-size="11" font-weight="700" fill="#a7d6c6">SYNTHETIC DATA · СИНТЕТИЧЕСКИЕ ДАННЫЕ</text>',
+        f'<text x="42" y="98" font-family="Arial,sans-serif" font-size="11" fill="#d7e5ef">Срез {xml_escape(str(payload.get("snapshot_date", "—")))} · версия {xml_escape(str(payload.get("snapshot_version", "—")))} · {xml_escape(filters[:100])}</text>',
     ]
+    legend_x = 42
+    for state, (label, color) in state_labels.items():
+        lines.append(
+            f'<circle cx="{legend_x + 6}" cy="141" r="6" fill="{color}"/>'
+            f'<text x="{legend_x + 17}" y="145" font-family="Arial,sans-serif" font-size="10" fill="#526a80">{xml_escape(label)}</text>'
+        )
+        legend_x += 172 if state in {"present", "absent", "disconnected"} else 190
+    lines.append(
+        '<text x="42" y="169" font-family="Arial,sans-serif" font-size="10" fill="#718398">'
+        'Кружок — компания · овал — группа · карточка — продукт · контур оранжевый — выбранная компания</text>'
+    )
     for edge in payload.get("edges", []):
         source = positions.get(edge["source"])
         target = positions.get(edge["target"])
         if source and target:
-            color = {"uses_product": "#3975ae", "has_context_product": "#929b70"}.get(edge.get("type"), "#c4ced8")
-            lines.append(f'<line x1="{source[0]}" y1="{source[1]}" x2="{target[0]}" y2="{target[1]}" stroke="{color}" stroke-width="1.4"/>')
+            color = {"uses_product": "#16866c", "has_context_product": "#929b70"}.get(edge.get("type"), "#a9b8c5")
+            lines.append(f'<line x1="{source[0]}" y1="{source[1]}" x2="{target[0]}" y2="{target[1]}" stroke="{color}" stroke-width="1.25" opacity=".58"/>')
     fields = payload.get("selected_fields", [])
-    labels = {"present": "Есть", "absent": "Не подключён", "disconnected": "Отключён", "unknown": "Статус не указан", "total": "Всего", "known_count": "Известно", "observed_share": "Доля"}
+    labels = {"present": "Есть", "absent": "Не подключён", "disconnected": "Отключён", "unknown": "Неизв.", "not_observed": "Нет записи", "total": "Всего", "known_count": "Известно", "observed_share": "Доля"}
     for node in nodes:
         x, y = positions[node["id"]]
         kind = node.get("type")
         if kind == "group":
-            lines.append(f'<circle cx="{x}" cy="{y}" r="43" fill="#edf4ff" stroke="#8ba9ca" stroke-width="2"/>')
-            group_label = str(node.get("label", "Группа"))[:22] if "group" in fields else "Группа"
-            lines.append(f'<text x="{x}" y="{y - 5}" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#172b4d">{xml_escape(group_label)}</text>')
+            lines.append(f'<ellipse cx="{x}" cy="{y}" rx="67" ry="36" fill="#eaf2f8" stroke="#83a5bf" stroke-width="2"/>')
+            group_label = str(node.get("label", "Группа"))[:18] if "group" in fields else "Группа"
+            lines.append(f'<text x="{x}" y="{y - 4}" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" font-weight="700" fill="#173c58">{xml_escape(group_label)}</text>')
             metrics = node.get("metrics", {})
             metric_values = [f"{labels[field]} {metrics.get(field)}" for field in fields if field in labels and field != "group"]
-            lines.append(f'<text x="{x}" y="{y + 14}" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#435872">{xml_escape(" · ".join(metric_values)[:68])}</text>')
+            lines.append(f'<text x="{x}" y="{y + 14}" text-anchor="middle" font-family="Arial,sans-serif" font-size="9" fill="#526a80">{xml_escape(" · ".join(metric_values)[:38])}</text>')
         elif kind == "client":
             status = node.get("dms_state", "unknown")
             highlighted = node.get("source_client_id") == payload.get("highlighted_client_id")
-            stroke = "#d66b2c" if highlighted else "#71849b"
-            stroke_width = 4 if highlighted else 1.5
-            fill = state_fills.get(status, "#f0e9fa") if status in fields else "#edf1f5"
-            lines.append(f'<circle cx="{x}" cy="{y}" r="15" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_width}"/>')
+            stroke = "#e07835" if highlighted else "#70869a"
+            stroke_width = 3.5 if highlighted else 1.3
+            fill = state_fills.get(status, "#eef1f4") if status in fields else "#eef1f4"
+            lines.append(f'<circle cx="{x}" cy="{y}" r="12" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_width}"/>')
             if status in fields:
-                lines.append(f'<text x="{x}" y="{y + 5}" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#172b4d">{state_cues.get(status, "?")}</text>')
+                lines.append(f'<text x="{x}" y="{y + 4}" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="#173c58">{state_cues.get(status, "?")}</text>')
             if "client_name" in fields:
-                lines.append(f'<text x="{x + 21}" y="{y + 4}" font-family="sans-serif" font-size="10" fill="#172b4d">{xml_escape(str(node.get("label", "Клиент"))[:25])}</text>')
+                lines.append(f'<text x="{x + 18}" y="{y + 4}" font-family="Arial,sans-serif" font-size="10" fill="#2a455c">{xml_escape(str(node.get("label", "Клиент"))[:24])}</text>')
         else:
-            rect_width = 116 if kind == "product" else 148
-            fill = "#dcecff" if kind == "product" else "#f1f3e8"
-            lines.append(f'<rect x="{x - rect_width / 2}" y="{y - 23}" width="{rect_width}" height="46" rx="12" fill="{fill}" stroke="#8ba9ca" stroke-width="2"/>')
-            lines.append(f'<text x="{x}" y="{y + 4}" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#172b4d">{xml_escape(str(node.get("label", "Продукт"))[:24])}</text>')
+            rect_width = 142 if kind == "product" else 174
+            fill = "#d9eee8" if kind == "product" else "#eef1e6"
+            lines.append(f'<rect x="{x - rect_width / 2}" y="{y - 22}" width="{rect_width}" height="44" rx="11" fill="{fill}" stroke="#83a5bf" stroke-width="1.6"/>')
+            lines.append(f'<text x="{x}" y="{y + 4}" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" font-weight="700" fill="#173c58">{xml_escape(str(node.get("label", "Продукт"))[:24])}</text>')
     lines.append('</svg>')
     return "".join(lines)
 
@@ -173,19 +278,30 @@ def _node_layout(nodes: list[dict[str, Any]], width: int) -> tuple[dict[str, tup
     groups = [node for node in nodes if node.get("type") == "group"]
     clients = [node for node in nodes if node.get("type") == "client"]
     other = [node for node in nodes if node.get("type") not in {"group", "client"}]
-    rows = max(1, len(clients))
-    height = max(540, 150 + rows * 32)
+    row_height = 34
+    top = 190
+    height = max(560, top + max(1, len(clients)) * row_height + 70)
     positions: dict[str, tuple[int, int]] = {}
-    for index, node in enumerate(groups):
-        positions[node["id"]] = (175, round(160 + (height - 230) * (index + 1) / (len(groups) + 1)))
+    client_indices: dict[str, list[int]] = {}
     for index, node in enumerate(clients):
-        positions[node["id"]] = (530 + (index % 2) * 200, 130 + index * 32)
+        group = str(node.get("group", "Не указано"))
+        client_indices.setdefault(group, []).append(index)
+        positions[node["id"]] = (500 + (index % 2) * 220, top + index * row_height)
+    for index, node in enumerate(groups):
+        indexes = client_indices.get(str(node.get("label")))
+        if indexes:
+            center_index = (indexes[0] + indexes[-1]) / 2
+            group_y = top + round(center_index * row_height)
+        else:
+            group_y = round(top + (height - top - 60) * (index + 1) / (len(groups) + 1))
+        positions[node["id"]] = (170, group_y)
     bank = [node for node in other if node.get("type") == "bank_product"]
     products = [node for node in other if node.get("type") != "bank_product"]
-    for index, node in enumerate(products):
-        positions[node["id"]] = (width - 190, round(height * 0.52 + index * 76))
     for index, node in enumerate(bank):
-        positions[node["id"]] = (width - 190, round(155 + index * 72))
+        positions[node["id"]] = (width - 160, 205 + index * 62)
+    for index, node in enumerate(products):
+        product_y = round(height * 0.54 + index * 70)
+        positions[node["id"]] = (width - 160, min(height - 58, product_y))
     return positions, height
 
 
@@ -347,6 +463,58 @@ def _graph_html(payload: dict[str, Any], svg: str) -> str:
     @page {{ size: A4 landscape; margin: 10mm; }} body {{ font-family: sans-serif; color: #172b4d; }}
     h1 {{ font-size: 20px; }} svg {{ width: 100%; height: auto; }} .badge {{ color: #285b9b; }}
     </style><body><h1>{title}</h1><p class="badge">SYNTHETIC DATA · СИНТЕТИЧЕСКИЕ ДАННЫЕ</p>{svg}</body></html>"""
+
+
+def _graph_pdf_html(payload: dict[str, Any]) -> str:
+    clients = [node for node in payload.get("nodes", []) if node.get("type") == "client"]
+    if not clients:
+        return _graph_html(payload, graph_svg(payload))
+    aggregate_payload = {**payload, "nodes": [], "edges": []}
+    chart = _aggregate_graph_svg(aggregate_payload)
+    state_labels = {
+        "present": "Подключён",
+        "absent": "Не подключён",
+        "disconnected": "Отключён",
+        "unknown": "Статус не указан",
+        "not_observed": "Нет записи",
+    }
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for client in clients:
+        grouped.setdefault(str(client.get("group") or "Не указано"), []).append(client)
+    sections = []
+    for group, members in sorted(grouped.items()):
+        rows = [
+            [client.get("label") if "client_name" in payload.get("selected_fields", []) else "Компания",
+             state_labels.get(str(client.get("dms_state")), "Статус не указан")]
+            for client in members
+        ]
+        sections.append(
+            f'<section class="group-detail"><h2>{escape(group)}</h2>'
+            f'<p>{len(members)} компаний · состояния по выбранному срезу</p>'
+            + _html_table("Компании и состояние продукта", ["Компания", "Статус ДМС"], rows)
+            + "</section>"
+        )
+    return f"""<!doctype html><html lang="ru"><meta charset="utf-8"><style>
+      @page {{ size: A4 landscape; margin: 12mm 13mm 16mm; @top-left {{ content: "ГРАФ ПОРТФЕЛЯ · SYNTHETIC DATA"; color: #60738a; font: 7pt "DejaVu Sans", sans-serif; }} @bottom-right {{ content: "Страница " counter(page); color: #60738a; font: 8pt "DejaVu Sans", sans-serif; }} }}
+      * {{ box-sizing: border-box; }} body {{ margin: 0; color: #18334c; font-family: "DejaVu Sans", sans-serif; font-size: 9pt; }}
+      header {{ padding: 18px 22px; border-radius: 10px; background: #123b5e; color: #fff; }}
+      h1 {{ margin: 0 0 7px; color: #fff; font-size: 22pt; }} header p {{ margin: 4px 0; color: #d7e5ef; }}
+      .badge {{ color: #a7d6c6; font-size: 8pt; font-weight: 700; letter-spacing: 1px; }}
+      .summary-chart {{ margin: 14px 0 20px; }} .summary-chart svg {{ width: 100%; height: auto; }}
+      .group-detail {{ margin-top: 20px; break-before: page; }} .group-detail h2 {{ margin: 0 0 4px; padding-bottom: 6px; border-bottom: 2px solid #16866c; color: #173c58; font-size: 16pt; }}
+      .group-detail p {{ margin: 4px 0 10px; color: #6a7e91; }}
+      table {{ width: 100%; border-collapse: collapse; font-size: 8pt; }} thead {{ display: table-header-group; }}
+      th {{ padding: 7px; background: #173f60; color: #fff; text-align: left; }}
+      td {{ padding: 6px 7px; border-bottom: 1px solid #dfe7ed; }} tbody tr:nth-child(even) {{ background: #f3f7fa; }}
+      tr {{ break-inside: avoid; }} .empty {{ color: #75879a; font-style: italic; }}
+    </style><body>
+      <header><span class="badge">SYNTHETIC DATA · СИНТЕТИЧЕСКИЕ ДАННЫЕ</span>
+      <h1>Граф портфеля компаний</h1>
+      <p>Срез {escape(str(payload.get("snapshot_date", "—")))} · версия {escape(str(payload.get("snapshot_version", "—")))}</p>
+      <p>Выборка: {escape(_graph_filters(payload))}</p></header>
+      <div class="summary-chart">{chart}</div>
+      {''.join(sections)}
+    </body></html>"""
 
 
 def _render_pdf(html: str) -> bytes:
@@ -718,65 +886,271 @@ def _graph_png(payload: dict[str, Any]) -> bytes:
     except Exception as exc:
         raise ReportRenderError("PNG renderer is unavailable in this runtime") from exc
     nodes = payload.get("nodes", [])
-    if nodes:
+    client_nodes = [node for node in nodes if node.get("type") == "client"]
+    if client_nodes and len(client_nodes) <= 160:
         width = 1500
         positions, height = _node_layout(nodes, width)
         height = max(540, height)
-        image = Image.new("RGB", (width, height), "white")
+        image = Image.new("RGB", (width, height), "#f6f9fb")
         draw = ImageDraw.Draw(image)
-        font = ImageFont.load_default()
-        draw.text((32, 30), "Граф продуктов компаний", fill="#172b4d", font=font)
-        draw.text((32, 52), "SYNTHETIC DATA · СИНТЕТИЧЕСКИЕ ДАННЫЕ", fill="#285b9b", font=font)
-        draw.text((32, 74), f"Срез {payload.get('snapshot_date', '')} · версия {payload.get('snapshot_version', '')}", fill="#52647b", font=font)
+        font_title = _graph_font(ImageFont, 25, bold=True)
+        font_meta = _graph_font(ImageFont, 12)
+        font_label = _graph_font(ImageFont, 11)
+        font_small = _graph_font(ImageFont, 10)
+        draw.rounded_rectangle((20, 16, 1480, 120), radius=14, fill="#123b5e")
+        draw.text((42, 34), "Граф портфеля компаний", fill="#ffffff", font=font_title)
+        draw.text((42, 67), "SYNTHETIC DATA · СИНТЕТИЧЕСКИЕ ДАННЫЕ", fill="#a7d6c6", font=font_small)
+        draw.text((42, 91), f"Срез {payload.get('snapshot_date', '—')} · версия {payload.get('snapshot_version', '—')} · {_graph_filters(payload)[:100]}",
+                  fill="#d7e5ef", font=font_meta)
+        legend = [
+            ("present", "Подключён", "#16866c"), ("absent", "Не подключён", "#d08a35"),
+            ("disconnected", "Отключён", "#b84d56"), ("unknown", "Статус не указан", "#8064a2"),
+            ("not_observed", "Нет записи", "#9aa8b8"),
+        ]
+        legend_x = 42
+        for state, label, color in legend:
+            draw.ellipse((legend_x, 136, legend_x + 12, 148), fill=color)
+            draw.text((legend_x + 19, 134), label, fill="#526a80", font=font_small)
+            legend_x += 172 if state in {"present", "absent", "disconnected"} else 190
+        draw.text((42, 160), "Кружок — компания · овал — группа · карточка — продукт · контур оранжевый — выбранная компания",
+                  fill="#718398", font=font_small)
         for edge in payload.get("edges", []):
             if edge["source"] in positions and edge["target"] in positions:
-                draw.line((*positions[edge["source"]], *positions[edge["target"]]), fill="#9aaabd", width=2)
+                color = "#16866c" if edge.get("type") == "uses_product" else "#929b70" if edge.get("type") == "has_context_product" else "#a9b8c5"
+                draw.line((*positions[edge["source"]], *positions[edge["target"]]), fill=color, width=2)
         for node in nodes:
             x, y = positions[node["id"]]
             kind = node.get("type")
             if kind == "group":
-                bounds = (x - 46, y - 32, x + 46, y + 32)
-                draw.ellipse(bounds, fill="#edf4ff", outline="#8ba9ca", width=2)
-                group_label = str(node.get("label", "Группа"))[:14] if "group" in payload.get("selected_fields", []) else "Группа"
-                draw.text((x - 40, y - 6), group_label, fill="#172b4d", font=font)
+                draw.ellipse((x - 67, y - 36, x + 67, y + 36), fill="#eaf2f8", outline="#83a5bf", width=2)
+                group_label = str(node.get("label", "Группа"))[:18] if "group" in payload.get("selected_fields", []) else "Группа"
+                draw.text((x, y - 12), group_label, fill="#173c58", font=font_label, anchor="mm")
                 metrics = node.get("metrics", {})
-                chosen = [str(metrics.get(field)) for field in payload.get("selected_fields", []) if field in {"present", "absent", "disconnected", "unknown", "total", "known_count"}]
-                if chosen:
-                    draw.text((x - 40, y + 12), " ".join(chosen)[:20], fill="#435872", font=font)
+                draw.text((x, y + 12), f"{metrics.get('present', 0)} / {metrics.get('known_count', 0)} известных",
+                          fill="#526a80", font=font_small, anchor="mm")
             elif kind == "client":
                 status = node.get("dms_state", "unknown")
-                fill = {"present": "#d7f0e5", "absent": "#e8edf4", "disconnected": "#fff0d8", "unknown": "#f0e9fa"}.get(status, "#f0e9fa") if status in payload.get("selected_fields", []) else "#edf1f5"
+                fill = {
+                    "present": "#d7f0e5", "absent": "#e8edf4", "disconnected": "#fff0d8",
+                    "unknown": "#f0e9fa", "not_observed": "#e8edf1",
+                }.get(status, "#eef1f4") if status in payload.get("selected_fields", []) else "#eef1f4"
                 highlighted = node.get("source_client_id") == payload.get("highlighted_client_id")
-                draw.ellipse((x - 11, y - 11, x + 11, y + 11), fill=fill, outline="#d66b2c" if highlighted else "#71849b", width=3 if highlighted else 1)
+                draw.ellipse((x - 12, y - 12, x + 12, y + 12), fill=fill, outline="#e07835" if highlighted else "#70869a", width=4 if highlighted else 2)
                 if "client_name" in payload.get("selected_fields", []):
-                    draw.text((x + 16, y - 5), str(node.get("label", "Клиент"))[:20], fill="#172b4d", font=font)
+                    draw.text((x + 18, y - 7), str(node.get("label", "Клиент"))[:24], fill="#2a455c", font=font_small)
             else:
-                draw.rounded_rectangle((x - 62, y - 20, x + 62, y + 20), radius=8, fill="#dcecff" if kind == "product" else "#f1f3e8", outline="#8ba9ca", width=2)
-                draw.text((x - 50, y - 5), str(node.get("label", "Продукт"))[:18], fill="#172b4d", font=font)
+                rect_width = 142 if kind == "product" else 174
+                draw.rounded_rectangle((x - rect_width // 2, y - 22, x + rect_width // 2, y + 22), radius=10,
+                                       fill="#d9eee8" if kind == "product" else "#eef1e6", outline="#83a5bf", width=2)
+                draw.text((x, y), str(node.get("label", "Продукт"))[:24], fill="#173c58", font=font_label, anchor="mm")
         output = BytesIO()
         image.save(output, format="PNG")
         return output.getvalue()
     aggregates = payload.get("aggregates", [])
-    width, row_height = 1200, 64
-    height = max(360, 190 + row_height * len(aggregates))
-    image = Image.new("RGB", (width, height), "white")
+    width, row_height = 1440, 88
+    height = max(350, 190 + row_height * len(aggregates))
+    image = Image.new("RGB", (width, height), "#f6f9fb")
     draw = ImageDraw.Draw(image)
-    font = ImageFont.load_default()
-    draw.text((42, 34), "Портфель продуктов компаний", fill="#172b4d", font=font)
-    draw.text((42, 60), "SYNTHETIC DATA · СИНТЕТИЧЕСКИЕ ДАННЫЕ", fill="#285b9b", font=font)
-    draw.text((42, 86), f"Срез {payload.get('snapshot_date', '')} · версия {payload.get('snapshot_version', '')}", fill="#52647b", font=font)
-    fields = payload.get("selected_fields", [])
-    labels = {"group": "Группа", "present": "Есть", "absent": "Не подключён", "disconnected": "Отключён", "unknown": "Статус не указан", "total": "Всего", "known_count": "Известно", "observed_share": "Доля"}
+    font_title = _graph_font(ImageFont, 25, bold=True)
+    font_meta = _graph_font(ImageFont, 12)
+    font_label = _graph_font(ImageFont, 15, bold=True)
+    font_small = _graph_font(ImageFont, 11)
+    draw.rounded_rectangle((24, 22, 1416, 114), radius=16, fill="#123b5e")
+    draw.text((48, 36), "Покрытие по группам", fill="#ffffff", font=font_title)
+    draw.text((48, 70), f"Срез {payload.get('snapshot_date', '—')} · версия {payload.get('snapshot_version', '—')} · {sum(int(row.get('total') or 0) for row in aggregates)} компаний",
+              fill="#d7e5ef", font=font_meta)
+    draw.text((1030, 42), "SYNTHETIC DATA", fill="#a7d6c6", font=_graph_font(ImageFont, 11, bold=True))
+    draw.text((1030, 72), _graph_filters(payload)[:52], fill="#d7e5ef", font=font_small)
+    if client_nodes:
+        draw.text((48, 98), "Для большого графа показана группировка; подробные компании — в SVG, PDF и PPTX.",
+                  fill="#a7d6c6", font=font_small)
+    state_order = [
+        ("present", "Подключён", "#16866c"), ("absent", "Не подключён", "#d08a35"),
+        ("disconnected", "Отключён", "#b84d56"), ("unknown", "Статус не указан", "#8064a2"),
+        ("not_observed", "Нет записи", "#9aa8b8"),
+    ]
+    legend_x = 44
+    for state, label, color in state_order:
+        draw.rounded_rectangle((legend_x, 132, legend_x + 13, 145), radius=3, fill=color)
+        draw.text((legend_x + 20, 131), label, fill="#526a80", font=font_small)
+        legend_x += 172 if state in {"present", "absent", "disconnected"} else 190
     for index, row in enumerate(aggregates):
-        y = 130 + index * row_height
-        draw.line((40, y + 42, width - 40, y + 42), fill="#dce3eb")
-        label = str(row.get("group", "Все клиенты"))
-        draw.text((44, y), label[:30], fill="#172b4d", font=font)
-        values = [(labels[field], row.get(field)) for field in fields if field in labels and field != "group"]
-        draw.text((360, y), "  ·  ".join(label for label, _ in values)[:110], fill="#435872", font=font)
-        draw.text((360, y + 20), "  ·  ".join(_format_value(value) for _, value in values)[:110], fill="#172b4d", font=font)
+        y = 160 + index * row_height
+        total = max(0, int(row.get("total") or 0))
+        known = max(0, int(row.get("known_count") or 0))
+        draw.rounded_rectangle((34, y, 1406, y + 70), radius=10, fill="#ffffff", outline="#e0e8ee", width=1)
+        draw.text((52, y + 14), str(row.get("group", "Не указано"))[:34], fill="#173c58", font=font_label)
+        draw.text((52, y + 42), f"{total} компаний · {known} с известным статусом", fill="#75879a", font=font_small)
+        bar_x, bar_y, bar_width = 350, y + 23, 690
+        draw.rounded_rectangle((bar_x, bar_y, bar_x + bar_width, bar_y + 23), radius=6, fill="#e9eef2")
+        offset = 0.0
+        for state, _, color in state_order:
+            count = max(0, int(row.get(state) or 0))
+            segment_width = bar_width * count / total if total else 0
+            if segment_width > 0:
+                draw.rectangle((int(bar_x + offset), bar_y, int(bar_x + offset + segment_width), bar_y + 23), fill=color)
+                if segment_width > 30:
+                    draw.text((bar_x + offset + segment_width / 2, bar_y + 11), str(count),
+                              fill="#ffffff", font=font_small, anchor="mm")
+                offset += segment_width
+        share = row.get("observed_share")
+        draw.text((1072, y + 16), "—" if share is None else f"{share * 100:.1f}%", fill="#176c60", font=_graph_font(ImageFont, 17, bold=True))
+        draw.text((1180, y + 23), f"{int(row.get('present') or 0)} / {known}", fill="#75879a", font=font_small)
     output = BytesIO()
     image.save(output, format="PNG")
+    return output.getvalue()
+
+
+def _graph_font(font_module: Any, size: int, *, bold: bool = False) -> Any:
+    candidates = (
+        ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"),
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf" if bold else "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Helvetica Neue.ttc",
+    )
+    for candidate in candidates:
+        try:
+            return font_module.truetype(candidate, size)
+        except OSError:
+            continue
+    return font_module.load_default()
+
+
+def _render_graph_summary_pptx(payload: dict[str, Any]) -> bytes:
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import MSO_ANCHOR
+    from pptx.util import Inches, Pt
+
+    presentation = Presentation()
+    presentation.slide_width = Inches(13.333)
+    presentation.slide_height = Inches(7.5)
+    groups = payload.get("aggregates", [])
+    clients = [node for node in payload.get("nodes", []) if node.get("type") == "client"]
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for client in clients:
+        grouped.setdefault(str(client.get("group") or "Не указано"), []).append(client)
+
+    cover = presentation.slides.add_slide(presentation.slide_layouts[6])
+    cover.background.fill.solid()
+    cover.background.fill.fore_color.rgb = RGBColor(18, 59, 94)
+    _add_ppt_text(cover, "ПСБ · АНАЛИТИКА ПОРТФЕЛЯ", 0.72, 0.48, 7.0, Inches, Pt,
+                  size=10, bold=True, color=RGBColor(167, 214, 198))
+    _add_ppt_text(cover, "Граф портфеля компаний", 0.72, 1.2, 11.8, Inches, Pt,
+                  size=30, bold=True, color=RGBColor(255, 255, 255))
+    _add_ppt_text(cover, f"Срез {payload.get('snapshot_date', '—')} · версия {payload.get('snapshot_version', '—')}",
+                  0.76, 2.45, 11.6, Inches, Pt, size=15, color=RGBColor(215, 229, 239))
+    filters = _graph_filters(payload)
+    _add_ppt_text(cover, f"Выборка: {filters[:230]}", 0.76, 3.08, 11.6, Inches, Pt,
+                  size=11, color=RGBColor(193, 211, 224))
+    _add_ppt_text(cover, f"{sum(int(row.get('total') or 0) for row in groups)} компаний · {len(groups)} групп",
+                  0.76, 4.45, 8.0, Inches, Pt, size=17, bold=True, color=RGBColor(167, 214, 198))
+    _add_ppt_text(cover, "SYNTHETIC DATA · СИНТЕТИЧЕСКИЕ ДАННЫЕ", 0.76, 6.72, 6.0, Inches, Pt,
+                  size=9, bold=True, color=RGBColor(184, 203, 217))
+
+    state_order = [
+        ("present", "Подключён", RGBColor(22, 134, 108)),
+        ("absent", "Не подключён", RGBColor(208, 138, 53)),
+        ("disconnected", "Отключён", RGBColor(184, 77, 86)),
+        ("unknown", "Статус не указан", RGBColor(128, 100, 162)),
+        ("not_observed", "Нет записи", RGBColor(154, 168, 184)),
+    ]
+    overview_pages = [groups[index:index + 10] for index in range(0, len(groups), 10)] or [[]]
+    for overview_index, overview_rows in enumerate(overview_pages, 1):
+        overview = presentation.slides.add_slide(presentation.slide_layouts[6])
+        overview.background.fill.solid()
+        overview.background.fill.fore_color.rgb = RGBColor(247, 249, 251)
+        title = "Состояния по группам"
+        if len(overview_pages) > 1:
+            title += f" · часть {overview_index} из {len(overview_pages)}"
+        _add_ppt_text(overview, title, 0.62, 0.36, 12.0, Inches, Pt,
+                      size=22, bold=True, color=RGBColor(23, 60, 88))
+        legend_x = 0.68
+        for _, label, color in state_order:
+            marker = overview.shapes.add_shape(MSO_SHAPE.OVAL, Inches(legend_x), Inches(1.05), Inches(0.13), Inches(0.13))
+            marker.fill.solid()
+            marker.fill.fore_color.rgb = color
+            marker.line.fill.background()
+            _add_ppt_text(overview, label, legend_x + 0.2, 1.0, 1.5, Inches, Pt, size=8, color=RGBColor(82, 106, 128))
+            legend_x += 2.42 if label in {"Подключён", "Не подключён", "Отключён"} else 2.45
+        for index, row in enumerate(overview_rows):
+            y = 1.52 + index * 0.48
+            total = max(0, int(row.get("total") or 0))
+            known = max(0, int(row.get("known_count") or 0))
+            _add_ppt_text(overview, row.get("group", "Не указано"), 0.68, y - 0.02, 2.65, Inches, Pt,
+                          size=9, bold=True, color=RGBColor(38, 70, 95))
+            _add_ppt_text(overview, f"{int(row.get('present') or 0)} / {known} · всего {total}",
+                          10.75, y - 0.02, 2.0, Inches, Pt, size=8, color=RGBColor(82, 106, 128))
+            bar_x, bar_width = 3.35, 7.15
+            bg = overview.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(bar_x), Inches(y + 0.05), Inches(bar_width), Inches(0.18))
+            bg.fill.solid()
+            bg.fill.fore_color.rgb = RGBColor(233, 238, 242)
+            bg.line.fill.background()
+            offset = 0.0
+            for state, _, color in state_order:
+                count = max(0, int(row.get(state) or 0))
+                segment_width = bar_width * count / total if total else 0
+                if segment_width > 0.015:
+                    segment = overview.shapes.add_shape(
+                        MSO_SHAPE.RECTANGLE, Inches(bar_x + offset), Inches(y + 0.05), Inches(segment_width), Inches(0.18),
+                    )
+                    segment.fill.solid()
+                    segment.fill.fore_color.rgb = color
+                    segment.line.fill.background()
+                    offset += segment_width
+        _add_ppt_text(overview, "Доля подключения рассчитывается только по известным состояниям.",
+                      0.68, 6.68, 11.8, Inches, Pt, size=8, color=RGBColor(113, 131, 152))
+
+    status_labels = {
+        "present": "Подключён",
+        "absent": "Не подключён",
+        "disconnected": "Отключён",
+        "unknown": "Статус не указан",
+        "not_observed": "Нет записи",
+    }
+    for group, members in sorted(grouped.items()):
+        page_size = 12
+        chunks = [members[index:index + page_size] for index in range(0, len(members), page_size)] or [[]]
+        for page_index, chunk in enumerate(chunks, 1):
+            slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+            slide.background.fill.solid()
+            slide.background.fill.fore_color.rgb = RGBColor(247, 249, 251)
+            _add_ppt_text(slide, group, 0.62, 0.36, 12.0, Inches, Pt, size=22, bold=True, color=RGBColor(23, 60, 88))
+            _add_ppt_text(slide, f"Компании · часть {page_index} из {len(chunks)} · всего в группе {len(members)}",
+                          0.64, 0.84, 11.8, Inches, Pt, size=9, color=RGBColor(105, 125, 145))
+            table = slide.shapes.add_table(
+                len(chunk) + 1, 2, Inches(0.65), Inches(1.28), Inches(12.0), Inches(5.65),
+            ).table
+            table.columns[0].width = Inches(8.7)
+            table.columns[1].width = Inches(3.3)
+            for col, header in enumerate(("Компания", "Состояние ДМС")):
+                cell = table.cell(0, col)
+                cell.text = header
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = RGBColor(23, 63, 96)
+                cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+                for paragraph in cell.text_frame.paragraphs:
+                    paragraph.font.name = "Aptos"
+                    paragraph.font.size = Pt(9)
+                    paragraph.font.bold = True
+                    paragraph.font.color.rgb = RGBColor(255, 255, 255)
+            table.rows[0].height = Inches(0.42)
+            for row_index, client in enumerate(chunk, 1):
+                client_name = client.get("label") if "client_name" in payload.get("selected_fields", []) else "Компания"
+                state = status_labels.get(str(client.get("dms_state")), "Статус не указан")
+                for col, value in enumerate((client_name, state)):
+                    cell = table.cell(row_index, col)
+                    cell.text = str(value)
+                    cell.fill.solid()
+                    cell.fill.fore_color.rgb = RGBColor(255, 255, 255) if row_index % 2 else RGBColor(239, 244, 247)
+                    cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+                    for paragraph in cell.text_frame.paragraphs:
+                        paragraph.font.name = "Aptos"
+                        paragraph.font.size = Pt(9)
+                        paragraph.font.color.rgb = RGBColor(38, 63, 85)
+                table.rows[row_index].height = Inches(0.38)
+    output = BytesIO()
+    presentation.save(output)
     return output.getvalue()
 
 
@@ -788,11 +1162,37 @@ def _render_graph_pptx(payload: dict[str, Any]) -> bytes:
         from pptx.util import Inches, Pt
     except Exception as exc:
         raise ReportRenderError("PPTX renderer is unavailable in this runtime") from exc
+    client_nodes = [node for node in payload.get("nodes", []) if node.get("type") == "client"]
+    if not client_nodes or len(client_nodes) > 16:
+        return _render_graph_summary_pptx(payload)
     presentation = Presentation()
     slide = presentation.slides.add_slide(presentation.slide_layouts[6])
     _pptx_title(slide, "Граф продуктов компаний", Inches, Pt)
     _pptx_label(slide, Inches, Pt)
-    _add_ppt_text(slide, f"Срез {payload.get('snapshot_date', '')} · версия {payload.get('snapshot_version', '')}", 0.6, 1.25, 10, Inches, Pt, size=12, color=RGBColor(82, 100, 123))
+    _add_ppt_text(slide, f"Срез {payload.get('snapshot_date', '')} · версия {payload.get('snapshot_version', '')}",
+                  0.6, 1.25, 10, Inches, Pt, size=12, color=RGBColor(82, 100, 123))
+    _add_ppt_text(slide, f"Выборка: {_graph_filters(payload)[:180]}",
+                  0.6, 1.62, 12.0, Inches, Pt, size=9, color=RGBColor(100, 119, 142))
+    state_labels = [
+        ("present", "Подключён", RGBColor(22, 134, 108)),
+        ("absent", "Не подключён", RGBColor(208, 138, 53)),
+        ("disconnected", "Отключён", RGBColor(184, 77, 86)),
+        ("unknown", "Статус не указан", RGBColor(128, 100, 162)),
+        ("not_observed", "Нет записи", RGBColor(154, 168, 184)),
+    ]
+    legend_x = 0.66
+    for state, label, color in state_labels:
+        if state not in payload.get("selected_fields", []):
+            continue
+        marker = slide.shapes.add_shape(
+            MSO_SHAPE.OVAL, Inches(legend_x), Inches(2.03), Inches(0.12), Inches(0.12),
+        )
+        marker.fill.solid()
+        marker.fill.fore_color.rgb = color
+        marker.line.fill.background()
+        _add_ppt_text(slide, label, legend_x + 0.18, 1.98, 1.55, Inches, Pt,
+                      size=7, color=RGBColor(82, 106, 128))
+        legend_x += 2.42
     nodes = payload.get("nodes", [])
     if nodes:
         positions, height = _node_layout(nodes, 1500)
@@ -823,7 +1223,11 @@ def _render_graph_pptx(payload: dict[str, Any]) -> bytes:
                 label = str(node.get("label", "Продукт"))[:18]
             shape.fill.solid()
             if kind == "client" and node.get("dms_state") in payload.get("selected_fields", []):
-                state_colors = {"present": RGBColor(215, 240, 229), "absent": RGBColor(232, 237, 244), "disconnected": RGBColor(255, 240, 216), "unknown": RGBColor(240, 233, 250)}
+                state_colors = {
+                    "present": RGBColor(215, 240, 229), "absent": RGBColor(232, 237, 244),
+                    "disconnected": RGBColor(255, 240, 216), "unknown": RGBColor(240, 233, 250),
+                    "not_observed": RGBColor(232, 237, 241),
+                }
                 shape.fill.fore_color.rgb = state_colors.get(node.get("dms_state"), RGBColor(232, 237, 244))
             else:
                 shape.fill.fore_color.rgb = RGBColor(237, 244, 255) if kind == "group" else RGBColor(220, 236, 255) if kind == "product" else RGBColor(241, 243, 232) if kind == "bank_product" else RGBColor(237, 241, 245)
@@ -831,16 +1235,16 @@ def _render_graph_pptx(payload: dict[str, Any]) -> bytes:
             if kind != "client":
                 if kind == "group":
                     metrics = node.get("metrics", {})
-                    metric_values = [f"{field} {metrics.get(field)}" for field in payload.get("selected_fields", []) if field in {"present", "absent", "disconnected", "unknown", "total", "known_count"}]
+                    metric_values = [f"{field} {metrics.get(field)}" for field in payload.get("selected_fields", []) if field in {"present", "absent", "disconnected", "unknown", "not_observed", "total", "known_count"}]
                     if metric_values:
                         label = f"{label}\n{' '.join(metric_values)[:24]}"
                 shape.text_frame.text = label
                 shape.text_frame.paragraphs[0].font.size = Pt(8)
             elif node.get("dms_state") in payload.get("selected_fields", []):
-                cues = {"present": "✓", "absent": "−", "disconnected": "↘", "unknown": "?"}
+                cues = {"present": "✓", "absent": "−", "disconnected": "↘", "unknown": "?", "not_observed": "∅"}
                 shape.text_frame.text = cues[node["dms_state"]]
                 shape.text_frame.paragraphs[0].font.size = Pt(7)
-            elif "client_name" in payload.get("selected_fields", []):
+            if kind == "client" and "client_name" in payload.get("selected_fields", []):
                 _add_ppt_text(slide, label, x + 0.14, y - 0.08, 1.4, Inches, Pt, size=7)
     else:
         aggregates = payload.get("aggregates", [])

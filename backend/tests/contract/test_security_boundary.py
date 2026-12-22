@@ -5,7 +5,7 @@ from app.main import create_app
 
 
 def build_test_app():
-    app = create_app()
+    app = create_app(run_startup_tasks=False)
 
     @app.post("/__test__/mutation")
     async def mutation() -> dict[str, bool]:

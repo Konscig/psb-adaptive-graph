@@ -13,19 +13,33 @@ from sqlalchemy.orm import Session
 
 from app import __version__
 from app.domain.filters import FilterValidationError
-from app.persistence.models import AnalysisRun, BundleAnalysis, CardFeedback, DataSnapshot, EvidenceCard, Product, ReportArtifact
+from app.persistence.models import (
+    AnalysisRun,
+    BundleAnalysis,
+    CardFeedback,
+    ClientSnapshotProfile,
+    DataSnapshot,
+    DataSource,
+    EvidenceCard,
+    EvidenceItem,
+    Product,
+    ReportArtifact,
+    SourceObservation,
+)
 from app.services.bundle_analysis_service import BundleAnalysisError
-from app.services.coverage_service import CoverageError, aggregate_clients, select_coverage_clients
+from app.services.coverage_service import CoverageError, select_coverage_clients
 from app.services.event_service import record_event
 from app.services.product_recommendations import recommend_products
 from app.services.product_catalog import load_product_catalog
 from app.services.company_agent import AGENT_VERSION
+from app.services.recommendation_framework import expert_matrix_payload, recommendation_factors
 from app.services.report_renderers import ReportRenderError, render_report
 from app.settings import settings
 
 _COVERAGE_FIELDS = frozenset({
     "snapshot", "applied_filters", "dms_counts", "dms_share", "distribution",
-    "product_summary", "product_states", "product_intersections", "product_recommendations", "company_profile", "company_briefs", "manager_notes",
+    "product_summary", "product_states", "product_intersections", "product_recommendations", "company_profile",
+    "company_briefs", "manager_notes", "card_feedback", "recommendation_matrix",
 })
 _BUNDLE_FIELDS = frozenset({"snapshot", "applied_filters", "bundle_summary", "denominators", "unknown_counts", "shares", "low_n", "suppression"})
 _COMPANY_FIELDS = frozenset({"source_client_id", "client_name", "inn", "region", "segment", "city", "activity_type", "employee_count", "is_active"})
@@ -39,9 +53,11 @@ _FIELD_LABELS = {
     "product_states": "Состояния продуктов по компаниям",
     "product_intersections": "Пересечения продуктовых статусов",
     "product_recommendations": "Продукты для обсуждения с клиентами",
+    "recommendation_matrix": "Экспертная матрица значимости",
     "company_profile": "Выбранные поля компаний",
     "company_briefs": "Подробно по каждой компании",
-    "manager_notes": "Заметки менеджера",
+    "manager_notes": "Заметки КМ из среза",
+    "card_feedback": "Обратная связь по карточкам",
     "bundle_summary": "Совместное наличие ДМС + НС",
     "denominators": "Известные знаменатели",
     "unknown_counts": "Неизвестные состояния",
@@ -102,8 +118,10 @@ def create_report(
             raise
         if selection.filters_hash != filters_hash.lower():
             raise ReportServiceError("FILTERS_MISMATCH", "The report filters do not match the current result", 409)
-        aggregates = aggregate_clients(selection.clients, group_by="region")
-        totals = {state: sum(row["dms_state"] == state for row in selection.clients) for state in ("present", "absent", "disconnected", "unknown")}
+        totals = {
+            state: sum(row["dms_state"] == state for row in selection.clients)
+            for state in ("present", "absent", "disconnected", "unknown", "not_observed")
+        }
         known = totals["present"] + totals["absent"] + totals["disconnected"]
         selected_codes = selection.applied_filters.get("product_codes") or ["NBS-DMS"]
         if "product_intersections" in selected_fields and len(selected_codes) < 2:
@@ -112,6 +130,7 @@ def create_report(
             product.code: product
             for product in session.scalars(select(Product).where(Product.code.in_(selected_codes)))
         }
+        aggregates = _product_distribution(selection.clients, selected_codes, products, group_by="region")
         product_summary = []
         product_states = []
         for code in selected_codes:
@@ -174,6 +193,37 @@ def create_report(
         ] if "product_recommendations" in selected_fields or "company_briefs" in selected_fields else []
         if "product_recommendations" in selected_fields:
             result["product_recommendations"] = product_recommendations
+        recommendation_matrix = None
+        if "recommendation_matrix" in selected_fields:
+            notes_by_client: dict[str, list[str]] = {}
+            for note in _snapshot_manager_notes(
+                session,
+                snapshot_id=snapshot.snapshot_id,
+                clients=selection.clients,
+            ):
+                notes_by_client.setdefault(note["source_client_id"], []).append(note["note"])
+            matrix_factors: dict[str, list[dict[str, Any]]] = {
+                "observable_in_slice": [],
+                "mentioned_in_manager_note": [],
+            }
+            for client in selection.clients:
+                factors = recommendation_factors(
+                    {
+                        "activity_type": client.get("activity_type"),
+                        "city": client.get("city"),
+                        "region": client.get("region"),
+                        "employee_count": client.get("employee_count"),
+                    },
+                    [],
+                    notes_by_client.get(client["source_client_id"], []),
+                )
+                matrix_factors["observable_in_slice"].extend(factors["observable_in_slice"])
+                matrix_factors["mentioned_in_manager_note"].extend(factors["mentioned_in_manager_note"])
+            recommendation_matrix = expert_matrix_payload(
+                matrix_factors,
+                product_codes=selected_codes,
+                only_signalled_parameters=True,
+            )
         result_hash = _hash(result)
         run = AnalysisRun(
             run_kind="coverage",
@@ -201,21 +251,36 @@ def create_report(
             "product_states": product_states,
             "product_intersections": product_intersections,
             "product_recommendations": product_recommendations,
+            "recommendation_matrix": recommendation_matrix,
         }
         field_values = {field: optional_values[field] for field in selected_fields if field in optional_values}
         if "company_profile" in selected_fields:
             field_values["company_profile"] = _company_profile(selection.clients, company_fields)
         if "manager_notes" in selected_fields:
-            field_values["manager_notes"] = _manager_notes(
+            field_values["manager_notes"] = _snapshot_manager_notes(
+                session,
+                snapshot_id=snapshot.snapshot_id,
+                clients=selection.clients,
+            )
+        if "card_feedback" in selected_fields:
+            field_values["card_feedback"] = _manager_notes(
                 session,
                 snapshot_id=snapshot.snapshot_id,
                 clients=selection.clients,
             )
         if "company_briefs" in selected_fields:
-            notes = _manager_notes(session, snapshot_id=snapshot.snapshot_id, clients=selection.clients)
-            notes_by_client: dict[str, list[dict[str, Any]]] = {}
-            for note in notes:
-                notes_by_client.setdefault(note["source_client_id"], []).append(note)
+            feedback = _manager_notes(session, snapshot_id=snapshot.snapshot_id, clients=selection.clients)
+            feedback_by_client: dict[str, list[dict[str, Any]]] = {}
+            for item in feedback:
+                feedback_by_client.setdefault(item["source_client_id"], []).append(item)
+            manager_notes = _snapshot_manager_notes(
+                session,
+                snapshot_id=snapshot.snapshot_id,
+                clients=selection.clients,
+            )
+            manager_notes_by_client: dict[str, list[dict[str, Any]]] = {}
+            for note in manager_notes:
+                manager_notes_by_client.setdefault(note["source_client_id"], []).append(note)
             saved_cards = session.scalars(select(EvidenceCard).where(EvidenceCard.snapshot_id == snapshot_id).order_by(EvidenceCard.created_at.desc())).all()
             card_by_client = {}
             for card in saved_cards:
@@ -231,7 +296,8 @@ def create_report(
                               "state": client.get("product_states", {}).get(code, {}).get("state", "not_observed")}
                              for code in selected_codes],
                 "recommendations": [item for item in product_recommendations if item["source_client_id"] == client["source_client_id"]][:5],
-                "notes": notes_by_client.get(client["source_client_id"], []),
+                "manager_notes": manager_notes_by_client.get(client["source_client_id"], []),
+                "feedback": feedback_by_client.get(client["source_client_id"], []),
                 "agent_analysis": ((card_by_client[client["client_id"]].card_payload or {}).get("agent_analysis")
                                    if client["client_id"] in card_by_client and ((card_by_client[client["client_id"]].card_payload or {}).get("agent_analysis") or {}).get("agent_version") == AGENT_VERSION else None),
                 "facts": (card_by_client[client["client_id"]].card_payload or {}).get("facts", []) if client["client_id"] in card_by_client else [],
@@ -407,6 +473,84 @@ def _display_filters(session: Session, filters: dict[str, Any]) -> list[str]:
     if filters.get("match_unknown_attributes"):
         lines.append("Компании с неизвестными значениями включены")
     return lines or ["Все компании выбранного среза"]
+
+
+def _product_distribution(
+    clients: list[dict[str, Any]],
+    selected_codes: list[str],
+    products: dict[str, Product],
+    *,
+    group_by: str,
+) -> list[dict[str, Any]]:
+    group_field = {"region": "region", "regional_center": "region", "segment": "segment", "city": "city", "activity_type": "activity_type"}.get(group_by)
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for client in clients:
+        raw_group = client.get(group_field) if group_field else None
+        group = str(raw_group) if raw_group else "Не указано" if group_field else "Все компании"
+        groups.setdefault(group, []).append(client)
+
+    rows = []
+    for code in selected_codes:
+        product = products.get(code)
+        if product is None:
+            continue
+        for group, group_clients in sorted(groups.items()):
+            counts = {state: 0 for state in ("present", "absent", "disconnected", "unknown", "not_observed")}
+            for client in group_clients:
+                state = (client.get("product_states", {}).get(code) or {}).get("state", "not_observed")
+                counts[state if state in counts else "unknown"] += 1
+            known_count = counts["present"] + counts["absent"] + counts["disconnected"]
+            rows.append({
+                "product_code": code,
+                "product": product.name,
+                "group": group,
+                **counts,
+                "total": len(group_clients),
+                "known_count": known_count,
+                "unknown_count": counts["unknown"],
+                "not_observed_count": counts["not_observed"],
+                "observed_share": counts["present"] / known_count if known_count else None,
+            })
+    return rows
+
+
+def _snapshot_manager_notes(
+    session: Session,
+    *,
+    snapshot_id: UUID,
+    clients: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return verified manager-note evidence attached to the selected snapshot."""
+    client_by_profile = {client["profile_id"]: client for client in clients}
+    if not client_by_profile:
+        return []
+    rows = session.execute(
+        select(EvidenceItem, DataSource.source_name)
+        .join(SourceObservation, SourceObservation.observation_id == EvidenceItem.source_observation_id)
+        .join(DataSource, DataSource.source_id == SourceObservation.source_id)
+        .join(ClientSnapshotProfile, ClientSnapshotProfile.profile_id == EvidenceItem.profile_id)
+        .where(ClientSnapshotProfile.snapshot_id == snapshot_id)
+        .where(EvidenceItem.profile_id.in_(client_by_profile))
+        .where(EvidenceItem.evidence_kind == "note")
+        .where(EvidenceItem.link_status == "verified")
+        .where(EvidenceItem.data_mode.in_(("synthetic", "upload")))
+        .where(SourceObservation.data_mode == EvidenceItem.data_mode)
+        .where(DataSource.data_mode == SourceObservation.data_mode)
+        .order_by(EvidenceItem.observed_at.desc(), EvidenceItem.evidence_id)
+    ).all()
+    return [
+        {
+            "source_client_id": client_by_profile[evidence.profile_id]["source_client_id"],
+            "client_name": client_by_profile[evidence.profile_id]["display_name"],
+            "note": evidence.exact_excerpt,
+            "source_name": source_name,
+            "locator": evidence.locator,
+            "data_mode": evidence.data_mode,
+            "as_of_date": evidence.as_of_date.isoformat() if evidence.as_of_date else None,
+            "observed_at": _timestamp(evidence.observed_at),
+        }
+        for evidence, source_name in rows
+    ]
 
 
 def _company_profile(clients: list[dict[str, Any]], company_fields: list[str]) -> list[dict[str, Any]]:

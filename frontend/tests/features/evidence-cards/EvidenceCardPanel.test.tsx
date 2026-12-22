@@ -24,6 +24,16 @@ function card(id: string, name: string) {
       product: { product_code: "NBS-DMS", name: "ДМС", description: "" },
       product_state: "absent",
       products: [{ code: "NBS-DMS", name: "ДМС", kind: "nbs", state: "absent" }],
+      recommendation_matrix: {
+        scale: "3 — высокая значимость, 2 — средняя, 1 — низкая, 0 — несущественная",
+        families: [
+          { code: "dms", label: "ДМС", description: "ДМС" },
+        ],
+        parameters: [
+          { parameter: "Отрасль", scores: { dms: 2 }, signals: ["profile"] },
+          { parameter: "ФОТ", scores: { dms: 3 }, signals: [] },
+        ],
+      },
       product_combinations: [],
       facts: [],
       verified_sources: [],
@@ -35,7 +45,7 @@ function card(id: string, name: string) {
       rules_version: "1",
       data_mode: "synthetic",
       agent_analysis: {
-        agent_version: "9",
+        agent_version: "10",
         model: "test-model",
         kind: "analysis",
         status: "succeeded",
@@ -85,6 +95,47 @@ it("replaces the agent answer and keeps one panel when switching companies", asy
   expect(screen.queryByText("Сводка по компании Компания Один")).not.toBeInTheDocument();
   expect(container.querySelectorAll(".redesigned-card-detail")).toHaveLength(1);
   expect(container.querySelectorAll(".company-agent-panel")).toHaveLength(1);
+});
+
+it("shows the expert matrix and indicates which factors appear in the company profile", async () => {
+  const cards = [card("1", "Компания Один")];
+  stubCards(cards);
+  render(<EvidenceCardPanel snapshotId="snapshot-1" filters={{}} role="analysis" />);
+
+  await screen.findByRole("heading", { name: "Компания Один" });
+  fireEvent.click(screen.getByText("Экспертная матрица значимости параметров"));
+
+  const region = screen.getByRole("region", { name: "Экспертная матрица значимости" });
+  expect(region).toHaveTextContent("Отрасль");
+  expect(region).toHaveTextContent("Профиль");
+  expect(region).not.toHaveTextContent("ФОТ");
+  expect(screen.getByText(/3 — высокая значимость/)).toBeInTheDocument();
+});
+
+it("shows only the current company's matrix parameters when switching cards", async () => {
+  const cards = [card("1", "Компания Один"), card("2", "Компания Два")];
+  cards[1].card_payload.recommendation_matrix = {
+    ...cards[1].card_payload.recommendation_matrix!,
+    parameters: [
+      { parameter: "ФОТ", scores: { dms: 3 }, signals: ["manager_note"] },
+    ],
+  };
+  stubCards(cards);
+  render(<EvidenceCardPanel snapshotId="snapshot-1" filters={{}} role="analysis" />);
+
+  await screen.findByRole("heading", { name: "Компания Один" });
+  fireEvent.click(screen.getByText("Экспертная матрица значимости параметров"));
+  let matrix = screen.getByRole("region", { name: "Экспертная матрица значимости" });
+  expect(matrix).toHaveTextContent("Отрасль");
+  expect(matrix).not.toHaveTextContent("ФОТ");
+
+  fireEvent.click(screen.getByRole("button", { name: /Компания Два/ }));
+  await screen.findByRole("heading", { name: "Компания Два" });
+  fireEvent.click(screen.getByText("Экспертная матрица значимости параметров"));
+  matrix = screen.getByRole("region", { name: "Экспертная матрица значимости" });
+  expect(matrix).toHaveTextContent("ФОТ");
+  expect(matrix).toHaveTextContent("Заметка КМ");
+  expect(matrix).not.toHaveTextContent("Отрасль");
 });
 
 function stubCards(cards: ReturnType<typeof card>[], cardOverrides: Record<string, () => Promise<Response>> = {}) {
@@ -175,7 +226,7 @@ it("shows companies immediately without auto-generating and runs GigaChat only f
     if (url === "/api/v1/cards/2/agent-analysis") {
       return Response.json({
         ...cards[1].card_payload.agent_analysis,
-        agent_version: "9", status: "succeeded", summary: "Рекомендации для Компании Два",
+        agent_version: "10", status: "succeeded", summary: "Рекомендации для Компании Два",
         proposals: [], confirmed_facts: [], uncertainties: [], sources: [], trace: [], public_search_status: "not_used",
       });
     }
@@ -199,11 +250,140 @@ it("shows companies immediately without auto-generating and runs GigaChat only f
 
   resolveFirst(Response.json({
     ...cards[0].card_payload.agent_analysis,
-    agent_version: "9", status: "succeeded", summary: "Рекомендации для Компании Один",
+    agent_version: "10", status: "succeeded", summary: "Рекомендации для Компании Один",
     proposals: [], confirmed_facts: [], uncertainties: [], sources: [], trace: [], public_search_status: "not_used",
   }));
   await waitFor(() => expect(container.querySelectorAll(".card-ai-indicator.is-done")).toHaveLength(2));
   expect(await screen.findByText("Рекомендации для Компании Один")).toBeInTheDocument();
   expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/cards/1/agent-analysis")).toBe(true);
   expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/cards/2/agent-analysis")).toBe(true);
+});
+
+it("generates recommendations only for the selected card", async () => {
+  const cards = [card("1", "Компания Один"), card("2", "Компания Два")];
+  cards.forEach((item) => { delete (item.card_payload as { agent_analysis?: unknown }).agent_analysis; });
+  const fetchMock = stubCards(cards, {
+    "/api/v1/cards/1/agent-analysis": async () => Response.json({
+      agent_version: "10", model: "test-model", kind: "analysis", status: "succeeded",
+      summary: "Только первая компания", proposals: [], confirmed_facts: [], uncertainties: [],
+      sources: [], trace: [], public_search_status: "not_used",
+    }),
+  });
+  render(<EvidenceCardPanel snapshotId="snapshot-1" filters={{}} role="analysis" />);
+
+  await screen.findByRole("heading", { name: "Компания Один" });
+  fireEvent.click(screen.getByRole("button", { name: "Сгенерировать только эту карточку" }));
+
+  await screen.findByText("Только первая компания");
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/agent-analysis"))).toHaveLength(1);
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/cards/1/agent-analysis")).toBe(true);
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/cards/2/agent-analysis")).toBe(false);
+});
+
+it("refreshes the selected matrix with products proposed by GigaChat", async () => {
+  const initialCard = card("1", "Компания Один");
+  delete (initialCard.card_payload as { agent_analysis?: unknown }).agent_analysis;
+  const updatedCard = card("1", "Компания Один");
+  updatedCard.card_payload.recommendation_matrix = {
+    scale: "3 — высокая значимость, 2 — средняя, 1 — низкая, 0 — несущественная",
+    families: [
+      { code: "dms", label: "ДМС", description: "ДМС" },
+      {
+        code: "NBS-INS-11",
+        label: "Недвижимость",
+        description: "Оценка по семейству «Страхование»: НС и остальные страховые продукты",
+      },
+    ],
+    parameters: [
+      {
+        parameter: "Недвижимость и ОС",
+        scores: { dms: 0, "NBS-INS-11": 3 },
+        signals: ["manager_note"],
+      },
+    ],
+  };
+  Object.assign(updatedCard.card_payload.agent_analysis, {
+    proposals: [{
+      product_code: "NBS-INS-11",
+      product_name: "Недвижимость",
+      client_state: "not_observed",
+      reason: "Есть основание обсудить страхование недвижимости компании.",
+      question: "Какие объекты недвижимости нужно включить в страхование?",
+    }],
+  });
+  let detailCalls = 0;
+  const fetchMock = stubCards([initialCard], {
+    "/api/v1/cards/1": () => {
+      detailCalls += 1;
+      return Promise.resolve(Response.json(detailCalls === 1 ? initialCard : updatedCard));
+    },
+    "/api/v1/cards/1/agent-analysis": async () => Response.json({
+      agent_version: "10", model: "test-model", kind: "analysis", status: "succeeded",
+      summary: "Есть потенциальная рекомендация по недвижимости.",
+      proposals: [{
+        product_code: "NBS-INS-11",
+        product_name: "Недвижимость",
+        client_state: "not_observed",
+        reason: "Есть основание обсудить страхование недвижимости компании.",
+        question: "Какие объекты недвижимости нужно включить в страхование?",
+      }],
+      confirmed_facts: [], uncertainties: [], sources: [], trace: [], public_search_status: "not_used",
+    }),
+  });
+  render(<EvidenceCardPanel snapshotId="snapshot-1" filters={{}} role="analysis" />);
+
+  await screen.findByRole("heading", { name: "Компания Один" });
+  fireEvent.click(screen.getByRole("button", { name: "Сгенерировать только эту карточку" }));
+  await screen.findByText("Есть потенциальная рекомендация по недвижимости.");
+  await waitFor(() => expect(detailCalls).toBe(2));
+  fireEvent.click(screen.getByText("Экспертная матрица значимости параметров"));
+
+  const matrix = await screen.findByRole("region", { name: "Экспертная матрица значимости" });
+  expect(matrix).toHaveTextContent("Недвижимость");
+  expect(matrix).toHaveTextContent("Недвижимость и ОС");
+  expect(matrix).toHaveTextContent("3");
+  expect(detailCalls).toBe(2);
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/cards/1/agent-analysis")).toBe(true);
+});
+
+it("cancels the active request and does not start the remaining cards", async () => {
+  const cards = [card("1", "Компания Один"), card("2", "Компания Два")];
+  cards.forEach((item) => { delete (item.card_payload as { agent_analysis?: unknown }).agent_analysis; });
+  let firstSignal: AbortSignal | undefined;
+  let generationId: string | null = null;
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/v1/card-runs") {
+      return Response.json({
+        run_id: "run-1", snapshot_id: "snapshot-1",
+        snapshot_versions: [{ snapshot_id: "snapshot-1", snapshot_date: "2026-12-01", version: 5 }],
+        rules_version: "1", run_status: "succeeded", applied_filters: {}, filters_hash: "hash",
+        result_hash: "result", card_count: 2, skipped_present: 0, cards,
+      });
+    }
+    if (url === "/api/v1/cards/1") return Response.json(cards[0]);
+    if (url === "/api/v1/cards/2") return Response.json(cards[1]);
+    if (url === "/api/v1/cards/1/agent-analysis") {
+      firstSignal = init?.signal ?? undefined;
+      generationId = new Headers(init?.headers).get("X-Generation-ID");
+      return new Promise<Response>((_resolve, reject) => {
+        firstSignal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      });
+    }
+    if (url.endsWith("/agent-runs")) return Response.json({ items: [] });
+    return Response.json({});
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const { container } = render(<EvidenceCardPanel snapshotId="snapshot-1" filters={{}} role="analysis" />);
+
+  await screen.findByRole("heading", { name: "Компания Один" });
+  fireEvent.click(screen.getByRole("button", { name: "Сгенерировать рекомендации" }));
+  await screen.findByRole("button", { name: "Отменить генерацию" });
+  fireEvent.click(screen.getByRole("button", { name: "Отменить генерацию" }));
+
+  await screen.findByText(/Генерация остановлена: обработано 0 из 2/);
+  expect(firstSignal?.aborted).toBe(true);
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/cards/2/agent-analysis")).toBe(false);
+  expect(generationId).toBeTruthy();
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`/cards/1/agent-analysis/cancel?generation_id=${generationId}`))).toBe(true);
+  expect(container.querySelectorAll(".card-ai-indicator.is-loading, .card-ai-indicator.is-pending")).toHaveLength(0);
 });

@@ -4,7 +4,7 @@ from app.main import create_app
 
 
 def test_meta_reports_versions_and_seed_availability_without_loading_data() -> None:
-    client = TestClient(create_app())
+    client = TestClient(create_app(run_startup_tasks=False))
 
     response = client.get(
         "/api/v1/meta",

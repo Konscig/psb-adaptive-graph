@@ -169,7 +169,15 @@ def _graph_nodes(
     nodes.append({"id": "product:NBS-DMS", "type": "product", "label": "ДМС", "data_mode": "synthetic"})
     edges: list[dict[str, str]] = []
     bank_tokens: set[str] = set()
-    for index, client in enumerate(clients):
+    ordered_clients = sorted(
+        clients,
+        key=lambda client: (
+            str(client.get(group_field) or "Не указано"),
+            str(client.get("display_name") or ""),
+            str(client.get("source_client_id") or ""),
+        ),
+    )
+    for index, client in enumerate(ordered_clients):
         group_label = str(client[group_field]) if client[group_field] else "Не указано"
         client_node_id = f"client:{index}"
         nodes.append({

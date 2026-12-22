@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -9,6 +10,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
@@ -24,9 +26,12 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _logger = logging.getLogger(__name__)
 
 
-def _purge_expired_previews_once() -> None:
+SessionFactory = Callable[[], Session]
+
+
+def _purge_expired_previews_once(session_factory: SessionFactory = SessionLocal) -> None:
     try:
-        with SessionLocal() as session:
+        with session_factory() as session:
             removed = purge_expired_previews(session)
             if removed:
                 session.commit()
@@ -34,32 +39,39 @@ def _purge_expired_previews_once() -> None:
         _logger.exception("Expired import preview cleanup failed")
 
 
-def _ensure_product_catalog_once() -> None:
-    with SessionLocal() as session:
+def _ensure_product_catalog_once(session_factory: SessionFactory = SessionLocal) -> None:
+    with session_factory() as session:
         ensure_product_catalog(session)
         session.commit()
 
 
-def create_app() -> FastAPI:
+def create_app(
+    *,
+    session_factory: SessionFactory = SessionLocal,
+    run_startup_tasks: bool = True,
+) -> FastAPI:
     """Create the ASGI application."""
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        await asyncio.to_thread(_ensure_product_catalog_once)
+        cleanup_task = None
+        if run_startup_tasks:
+            await asyncio.to_thread(_ensure_product_catalog_once, session_factory)
 
-        async def cleanup_loop() -> None:
-            while True:
-                await asyncio.sleep(30)
-                await asyncio.to_thread(_purge_expired_previews_once)
+            async def cleanup_loop() -> None:
+                while True:
+                    await asyncio.sleep(30)
+                    await asyncio.to_thread(_purge_expired_previews_once, session_factory)
 
-        cleanup_task = asyncio.create_task(cleanup_loop())
+            cleanup_task = asyncio.create_task(cleanup_loop())
         try:
             yield
         finally:
-            cleanup_task.cancel()
-            try:
-                await cleanup_task
-            except asyncio.CancelledError:
-                pass
+            if cleanup_task is not None:
+                cleanup_task.cancel()
+                try:
+                    await cleanup_task
+                except asyncio.CancelledError:
+                    pass
 
     application = FastAPI(
         title="PSB DMS Coverage MVP",

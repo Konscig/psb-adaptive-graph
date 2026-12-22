@@ -33,6 +33,16 @@ export type CardFeedback = {
   created_at: string | null;
 };
 
+export type RecommendationMatrix = {
+  scale: string;
+  families: Array<{ code: string; label: string; description: string }>;
+  parameters: Array<{
+    parameter: string;
+    scores: Record<string, number | null>;
+    signals: Array<"profile" | "manager_note">;
+  }>;
+};
+
 export type AgentAnswer = {
   run_id?: string | null;
   agent_version: string;
@@ -97,6 +107,7 @@ export type EvidenceCard = {
       model_question?: string;
       model_name?: string;
     }>;
+    recommendation_matrix?: RecommendationMatrix;
     facts: Array<{ kind: string; values: unknown[]; evidence: CardEvidence[] }>;
     verified_sources: CardEvidence[];
     uncertain_evidence: CardEvidence[];
@@ -149,8 +160,19 @@ export function fetchCard(cardId: string) {
   return request<EvidenceCard>(`/api/v1/cards/${cardId}`);
 }
 
-export function analyzeCard(cardId: string, force = false) {
-  return request<AgentAnswer>(`/api/v1/cards/${cardId}/agent-analysis${force ? "?force=true" : ""}`, { method: "POST" });
+export function analyzeCard(cardId: string, force = false, signal?: AbortSignal, generationId?: string) {
+  return request<AgentAnswer>(`/api/v1/cards/${cardId}/agent-analysis${force ? "?force=true" : ""}`, {
+    method: "POST",
+    headers: generationId ? { "X-Generation-ID": generationId } : undefined,
+    signal,
+  });
+}
+
+export function cancelCardAnalysis(cardId: string, generationId: string) {
+  return request<{ cancel_requested: boolean }>(
+    `/api/v1/cards/${cardId}/agent-analysis/cancel?generation_id=${encodeURIComponent(generationId)}`,
+    { method: "POST" },
+  );
 }
 
 export function chatWithAgent(cardId: string, question: string, history: Array<{ role: "user" | "assistant"; content: string }>) {

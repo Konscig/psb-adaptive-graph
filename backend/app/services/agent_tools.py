@@ -15,6 +15,13 @@ from sqlalchemy.orm import Session
 from app.persistence.models import EvidenceCard
 from app.services.coverage_service import select_coverage_clients
 from app.services.product_catalog import load_product_catalog, product_guide
+from app.services.product_recommendations import recommend_products
+from app.services.recommendation_framework import (
+    FAMILY_LABELS,
+    build_similar_groups,
+    product_family,
+    recommendation_factors,
+)
 
 
 class ToolInput(BaseModel):
@@ -46,6 +53,7 @@ class CompanyProfileOutput(BaseModel):
     information_gaps: list[str]
     contradictions: list[dict[str, Any]]
     recommendations: list[dict[str, Any]] = Field(default_factory=list)
+    recommendation_factors: dict[str, Any] = Field(default_factory=dict)
 
 
 class CatalogProduct(BaseModel):
@@ -57,6 +65,7 @@ class CatalogProduct(BaseModel):
     client_state: Literal["present", "absent", "disconnected", "unknown", "not_observed"]
     connected_at: str | None = None
     disconnected_at: str | None = None
+    expert_family: str | None = None
 
 
 class ProductCatalogOutput(BaseModel):
@@ -72,6 +81,8 @@ class PeerComparisonOutput(BaseModel):
     examples: list[str]
     state_counts: dict[str, int] = Field(default_factory=dict)
     observed_count: int = 0
+    similar_groups: list[dict[str, Any]] = Field(default_factory=list)
+    similarity_note: str = ""
     note: str = ""
 
 
@@ -90,9 +101,9 @@ class PublicSearchOutput(BaseModel):
 
 
 TOOL_CONTRACTS: dict[str, tuple[type[ToolInput], type[BaseModel], str]] = {
-    "get_company_profile": (NoArguments, CompanyProfileOutput, "Профиль этой компании, подтверждённые факты, источники, пробелы и рассчитанные темы для обсуждения. Используй для вопросов о компании, отрасли и основаниях."),
-    "get_product_catalog_and_states": (NoArguments, ProductCatalogOutput, "Все банковские и небанковские продукты банка как JSON с описаниями и отдельным состоянием у клиента. Каталог не означает подключение."),
-    "compare_similar_companies": (ProductCodeInput, PeerComparisonOutput, "Для указанного продукта: сколько похожих компаний имеют запись о каждом состоянии и сколько подтверждённо подключены. not_observed и unknown не равны отсутствию."),
+    "get_company_profile": (NoArguments, CompanyProfileOutput, "Профиль этой компании, подтверждённые факты, источники, пробелы, рассчитанные темы для обсуждения и recommendation_factors: какие параметры экспертной матрицы видны в профиле и заметке менеджера. Используй для вопросов о компании, отрасли и основаниях."),
+    "get_product_catalog_and_states": (NoArguments, ProductCatalogOutput, "Все банковские и небанковские продукты банка как JSON с описаниями, семейством экспертной матрицы и отдельным состоянием у клиента. Каталог не означает подключение."),
+    "compare_similar_companies": (ProductCodeInput, PeerComparisonOutput, "Для указанного продукта: сколько похожих компаний имеют запись о каждом состоянии, сколько подтверждённо подключены и какие similar_groups выделяются (сходство в %, общие признаки). not_observed и unknown не равны отсутствию."),
     "search_public_product": (ProductCodeInput, PublicSearchOutput, "Ищет официальную страницу продукта ПСБ. В сеть передаётся только название продукта, без данных компании. Может вернуть ранее проверенную ссылку."),
 }
 
@@ -176,19 +187,31 @@ def execute_tool(context: AgentContext, name: str, arguments: dict[str, Any] | N
     company = context.company
     states = company.get("product_states", {})
     if name == "get_company_profile":
+        notes = [
+            str(value) for fact in payload.get("facts", []) if fact.get("kind") == "note"
+            for value in fact.get("values", []) if value is not None
+        ]
+        if not notes:
+            notes = [
+                str(item.get("exact_excerpt")) for item in payload.get("verified_sources", [])
+                if item.get("kind") == "note" and item.get("exact_excerpt")
+            ]
+        recommendations = payload.get("product_recommendations", [])[:12]
+        if len(context.clients) > 1:
+            recommendations = recommend_products(
+                company, context.clients, [item["code"] for item in context.catalog]
+            )[:12]
         result = {"company": company["display_name"], "source_client_id": company["source_client_id"],
                   "profile": payload.get("profile", {}),
                   "facts": [{"kind": fact.get("kind"), "values": fact.get("values", [])} for fact in payload.get("facts", [])],
-                  "manager_notes": [
-                      str(value) for fact in payload.get("facts", []) if fact.get("kind") == "note"
-                      for value in fact.get("values", []) if value is not None
-                  ],
+                  "manager_notes": notes,
                   "verified_sources": [{"source_name": item.get("source_name"), "locator": item.get("locator"),
                                         "excerpt": item.get("exact_excerpt"), "as_of_date": item.get("as_of_date")}
                                        for item in payload.get("verified_sources", [])[:24]],
                   "information_gaps": payload.get("information_gaps", []),
                   "contradictions": payload.get("contradictions", []),
-                  "recommendations": payload.get("product_recommendations", [])[:12]}
+                  "recommendations": recommendations,
+                  "recommendation_factors": recommendation_factors(payload.get("profile", {}), payload.get("facts", []), notes)}
     elif name == "get_product_catalog_and_states":
         result = {"meaning": "Каталог банка. Только client_state=present означает записанное подключение у компании.",
                   "catalog_size": len(context.catalog),
@@ -196,7 +219,8 @@ def execute_tool(context: AgentContext, name: str, arguments: dict[str, Any] | N
                                 "category": item.get("category"), "description": product_guide(item["code"])[0],
                                 "client_state": states.get(item["code"], {}).get("state", "not_observed"),
                                 "connected_at": states.get(item["code"], {}).get("connected_at"),
-                                "disconnected_at": states.get(item["code"], {}).get("disconnected_at")}
+                                "disconnected_at": states.get(item["code"], {}).get("disconnected_at"),
+                                "expert_family": (FAMILY_LABELS.get(family) if (family := product_family(item["code"])) else None)}
                                for item in context.catalog]}
     else:
         code = parsed.product_code
@@ -224,6 +248,8 @@ def execute_tool(context: AgentContext, name: str, arguments: dict[str, Any] | N
             result = {"product_code": code, "comparable_count": len(peers), "present_count": len(present),
                       "examples": [item["source_client_id"] for item in present[:5]],
                       "state_counts": state_counts, "observed_count": observed_count,
+                      "similar_groups": build_similar_groups(company, context.clients, code),
+                      "similarity_note": "Сходство — расчётная эвристика по совпадению доступных параметров профиля с весами экспертной матрицы; это не вероятность и не статистическая модель.",
                       "note": "Учитываются записи текущего среза. not_observed и unknown не означают отсутствие продукта."}
         else:
             description = product_guide(code)[0]

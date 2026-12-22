@@ -72,7 +72,7 @@ def test_event_journal_filters_details_and_persists_across_database_reopen(tmp_p
 
     reopened_engine = open_engine()
     reopened_factory = sessionmaker(bind=reopened_engine, expire_on_commit=False)
-    application = create_app()
+    application = create_app(session_factory=reopened_factory)
 
     def override_session():
         with reopened_factory() as session:

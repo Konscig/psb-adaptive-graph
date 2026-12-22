@@ -31,5 +31,5 @@ class GraphExportRequest(StrictRequestModel):
     include_context: bool = False
     highlighted_client_id: str | None = Field(default=None, max_length=80, pattern="^DEMO-[A-Za-z0-9_-]+$")
     format: Literal["png", "svg", "pdf", "pptx"]
-    selected_fields: list[Literal["group", "client_name", "present", "absent", "disconnected", "unknown", "total", "known_count", "observed_share", "context_products"]] = Field(min_length=1, max_length=10)
+    selected_fields: list[Literal["group", "client_name", "present", "absent", "disconnected", "unknown", "not_observed", "total", "known_count", "observed_share", "context_products"]] = Field(min_length=1, max_length=11)
     demo_role: Literal["analysis", "administrator"] = "analysis"
